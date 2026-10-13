@@ -114,12 +114,5 @@ npm run lint     # Run lint checks, if configured
 - Interactive financial visualizations
 - Exportable due-diligence reports
 
-## 👨‍💻 Author
-
-**Aditya Dahake**
-
-GitHub: [@adityadahake25](https://github.com/adityadahake25)
-
----
 
 *FinDue — Making financial due diligence more accessible and insightful.*
