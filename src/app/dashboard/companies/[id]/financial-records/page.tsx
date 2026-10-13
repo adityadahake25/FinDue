@@ -1,0 +1,617 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  ArrowLeft,
+  LoaderCircle,
+  Plus,
+  Save,
+  Trash2,
+  TrendingUp,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+
+type Company = {
+  id: string;
+  name: string;
+};
+
+type FinancialRecord = {
+  id: string;
+  company_id: string;
+  fiscal_year: number;
+  currency: string;
+  revenue: number | null;
+  expenses: number | null;
+  net_profit: number | null;
+  total_assets: number | null;
+  total_liabilities: number | null;
+  current_assets: number | null;
+  current_liabilities: number | null;
+  total_debt: number | null;
+  operating_cash_flow: number | null;
+};
+
+const inputClass =
+  "w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#3a56b5] focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:focus:ring-blue-950";
+
+const fields = [
+  { key: "revenue", label: "Revenue", placeholder: "e.g. 5000000" },
+  { key: "expenses", label: "Expenses", placeholder: "e.g. 3500000" },
+  { key: "net_profit", label: "Net Profit", placeholder: "e.g. 1500000" },
+  { key: "total_assets", label: "Total Assets", placeholder: "e.g. 8000000" },
+  {
+    key: "total_liabilities",
+    label: "Total Liabilities",
+    placeholder: "e.g. 3000000",
+  },
+  { key: "total_debt", label: "Total Debt", placeholder: "e.g. 2000000" },
+  {
+    key: "current_assets",
+    label: "Current Assets",
+    placeholder: "e.g. 2500000",
+  },
+  {
+    key: "current_liabilities",
+    label: "Current Liabilities",
+    placeholder: "e.g. 1200000",
+  },
+  {
+    key: "operating_cash_flow",
+    label: "Operating Cash Flow",
+    placeholder: "e.g. 900000",
+  },
+] as const;
+
+type NumericField = (typeof fields)[number]["key"];
+
+type FormValues = Record<NumericField, string>;
+
+const emptyValues: FormValues = {
+  revenue: "",
+  expenses: "",
+  net_profit: "",
+  total_assets: "",
+  total_liabilities: "",
+  total_debt: "",
+  current_assets: "",
+  current_liabilities: "",
+  operating_cash_flow: "",
+};
+
+export default function FinancialRecordsPage() {
+  const params = useParams<{ id: string }>();
+  const companyId = params.id;
+
+  const [company, setCompany] = useState<Company | null>(null);
+  const [records, setRecords] = useState<FinancialRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fiscalYear, setFiscalYear] = useState("2026");
+  const [currency, setCurrency] = useState("INR");
+  const [values, setValues] = useState<FormValues>({ ...emptyValues });
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setError("Please sign in again to view financial records.");
+        return;
+      }
+
+      const { data: companyData, error: companyError } = await supabase
+        .from("companies")
+        .select("id, name")
+        .eq("id", companyId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (companyError) throw companyError;
+
+      if (!companyData) {
+        setError("Company not found or you do not have access to it.");
+        return;
+      }
+
+      setCompany(companyData as Company);
+
+      const { data: recordData, error: recordError } = await supabase
+        .from("financial_records")
+        .select(
+          "id, company_id, fiscal_year, currency, revenue, expenses, net_profit, total_assets, total_liabilities, current_assets, current_liabilities, total_debt, operating_cash_flow",
+        )
+        .eq("company_id", companyId)
+        .eq("user_id", user.id)
+        .order("fiscal_year", { ascending: false });
+
+      if (recordError) throw recordError;
+
+      setRecords((recordData ?? []) as FinancialRecord[]);
+    } catch (err) {
+      console.error("Error loading financial records:", err);
+      setError("Unable to load financial records. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId]);
+
+  useEffect(() => {
+    if (companyId) void loadData();
+  }, [companyId, loadData]);
+
+  function resetForm() {
+    setValues({ ...emptyValues });
+    setFiscalYear("2026");
+    setCurrency("INR");
+    setEditingId(null);
+    setFormOpen(false);
+  }
+
+  function startEditing(record: FinancialRecord) {
+    setError("");
+    setSuccess("");
+    setEditingId(record.id);
+    setFiscalYear(String(record.fiscal_year));
+    setCurrency(record.currency || "INR");
+
+    const nextValues = { ...emptyValues };
+    for (const field of fields) {
+      const value = record[field.key];
+      nextValues[field.key] = value == null ? "" : String(value);
+    }
+
+    setValues(nextValues);
+    setFormOpen(true);
+  }
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    const year = Number(fiscalYear);
+
+    if (!Number.isInteger(year) || year < 1900 || year > 2200) {
+      setError("Enter a valid fiscal year between 1900 and 2200.");
+      return;
+    }
+
+    const numericValues: Record<string, number | null> = {};
+
+    for (const field of fields) {
+      const raw = values[field.key].trim();
+
+      if (raw === "") {
+        numericValues[field.key] = null;
+        continue;
+      }
+
+      const number = Number(raw);
+
+      if (!Number.isFinite(number) || number < 0) {
+        setError(`${field.label} must be a valid non-negative number.`);
+        return;
+      }
+
+      numericValues[field.key] = number;
+    }
+
+    setSaving(true);
+
+    try {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setError("Your session has expired. Please sign in again.");
+        return;
+      }
+
+      const payload = {
+        ...numericValues,
+        fiscal_year: year,
+        currency,
+      };
+
+      if (editingId) {
+        const { data, error: updateError } = await supabase
+          .from("financial_records")
+          .update(payload)
+          .eq("id", editingId)
+          .eq("company_id", companyId)
+          .eq("user_id", user.id)
+          .select("id");
+
+        if (updateError) throw updateError;
+        if (!data?.length) throw new Error("No financial record was updated.");
+
+        setSuccess("Financial record updated successfully.");
+      } else {
+        const { error: insertError } = await supabase
+          .from("financial_records")
+          .insert({
+            ...payload,
+            company_id: companyId,
+            user_id: user.id,
+          });
+
+        if (insertError) {
+          if (insertError.code === "23505") {
+            throw new Error(
+              "A record for this fiscal year already exists. Edit that record instead.",
+            );
+          }
+          throw insertError;
+        }
+
+        setSuccess("Financial record saved successfully.");
+      }
+
+      resetForm();
+      await loadData();
+    } catch (err) {
+      console.error("Error saving financial record:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to save the financial record.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(record: FinancialRecord) {
+    if (
+      !window.confirm(
+        `Delete the financial record for fiscal year ${record.fiscal_year}? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
+    setError("");
+    setSuccess("");
+    setDeletingId(record.id);
+
+    try {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setError("Please sign in again before deleting records.");
+        return;
+      }
+
+      const { data, error: deleteError } = await supabase
+        .from("financial_records")
+        .delete()
+        .eq("id", record.id)
+        .eq("company_id", companyId)
+        .eq("user_id", user.id)
+        .select("id");
+
+      if (deleteError) throw deleteError;
+      if (!data?.length) throw new Error("No financial record was deleted.");
+
+      if (editingId === record.id) resetForm();
+
+      setSuccess("Financial record deleted successfully.");
+      await loadData();
+    } catch (err) {
+      console.error("Error deleting financial record:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to delete the financial record.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  const formatAmount = (amount: number | null, code: string) => {
+    if (amount == null) return "—";
+
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: code,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-7 text-slate-900 dark:text-slate-100">
+      <div>
+        <Link
+          href={`/dashboard/companies/${companyId}`}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-[#3a56b5] dark:text-slate-400"
+        >
+          <ArrowLeft size={16} />
+          Back to Company
+        </Link>
+
+        <div className="mt-4 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+              Financial Records
+            </h1>
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              {company
+                ? `Financial data for ${company.name}`
+                : "Manage yearly financial data"}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setError("");
+              setSuccess("");
+
+              if (formOpen && !editingId) {
+                resetForm();
+              } else {
+                setEditingId(null);
+                setFiscalYear("2026");
+                setCurrency("INR");
+                setValues({ ...emptyValues });
+                setFormOpen(true);
+              }
+            }}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#3a56b5] px-5 py-3 text-sm font-semibold text-white hover:bg-[#2e4699]"
+          >
+            <Plus size={17} />
+            Add Financial Record
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+        >
+          {error}
+        </div>
+      )}
+
+      {success && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+        >
+          {success}
+        </div>
+      )}
+
+      {formOpen && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+          <h2 className="text-lg font-bold">
+            {editingId ? "Edit financial record" : "Add financial record"}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Enter values from the company’s financial statements. Blank amounts
+            will be saved as empty values.
+          </p>
+
+          <form onSubmit={handleSave} className="mt-6 space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="fiscal-year"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Fiscal year
+                </label>
+                <input
+                  id="fiscal-year"
+                  type="number"
+                  min="1900"
+                  max="2200"
+                  required
+                  value={fiscalYear}
+                  onChange={(event) => setFiscalYear(event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="currency"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Currency
+                </label>
+                <select
+                  id="currency"
+                  value={currency}
+                  onChange={(event) => setCurrency(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="INR">INR — Indian Rupee</option>
+                  <option value="USD">USD — US Dollar</option>
+                  <option value="EUR">EUR — Euro</option>
+                  <option value="GBP">GBP — British Pound</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {fields.map((field) => (
+                <div key={field.key}>
+                  <label
+                    htmlFor={field.key}
+                    className="mb-2 block text-sm font-medium"
+                  >
+                    {field.label} ({currency})
+                  </label>
+                  <input
+                    id={field.key}
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputMode="decimal"
+                    value={values[field.key]}
+                    onChange={(event) =>
+                      setValues((previous) => ({
+                        ...previous,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                    placeholder={field.placeholder}
+                    className={inputClass}
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={resetForm}
+                disabled={saving}
+                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#3a56b5] px-5 py-3 text-sm font-semibold text-white hover:bg-[#2e4699] disabled:opacity-60"
+              >
+                {saving ? (
+                  <LoaderCircle size={17} className="animate-spin" />
+                ) : (
+                  <Save size={17} />
+                )}
+                {saving
+                  ? "Saving..."
+                  : editingId
+                    ? "Save Changes"
+                    : "Save Record"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="border-b border-slate-100 p-5 dark:border-slate-800 sm:px-6">
+          <h2 className="font-bold">Saved financial records</h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {records.length} {records.length === 1 ? "record" : "records"}{" "}
+            available
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center gap-3 px-6 py-14 text-sm text-slate-500">
+            <LoaderCircle size={20} className="animate-spin" />
+            Loading records...
+          </div>
+        ) : records.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-blue-50 text-[#3a56b5] dark:bg-blue-950 dark:text-blue-300">
+              <TrendingUp size={26} />
+            </div>
+            <h3 className="mt-4 font-semibold">No financial records yet</h3>
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              Add a fiscal-year record to begin tracking this company’s
+              financial performance.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {records.map((record) => (
+              <div key={record.id} className="p-5 sm:px-6">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div>
+                    <h3 className="font-semibold">
+                      Fiscal Year {record.fiscal_year}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      Revenue: {formatAmount(record.revenue, record.currency)} ·
+                      Net Profit:{" "}
+                      {formatAmount(record.net_profit, record.currency)}
+                    </p>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => startEditing(record)}
+                      disabled={saving || deletingId !== null}
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(record)}
+                      disabled={saving || deletingId !== null}
+                      className="inline-flex items-center gap-2 rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950"
+                    >
+                      {deletingId === record.id ? (
+                        <LoaderCircle size={15} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={15} />
+                      )}
+                      Delete
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {[
+                    ["Expenses", record.expenses],
+                    ["Total Assets", record.total_assets],
+                    ["Total Liabilities", record.total_liabilities],
+                    ["Operating Cash Flow", record.operating_cash_flow],
+                  ].map(([label, amount]) => (
+                    <div
+                      key={String(label)}
+                      className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950"
+                    >
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {label}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold">
+                        {formatAmount(amount as number | null, record.currency)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
