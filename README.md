@@ -1,36 +1,125 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-## Getting Started
+# FinDue — AI-Powered Financial Due-Diligence Platform
 
-First, run the development server:
+FinDue is a modern financial due-diligence platform designed to help users analyze company financial information, evaluate financial ratios, and assess potential financial risks through an intuitive dashboard.
+
+## ✨ Features
+
+- **Dashboard:** View financial information and key metrics.
+- **Company Management:** Browse and manage company profiles.
+- **Financial Records:** Access and organize company financial data.
+- **Financial Ratio Analysis:** Evaluate important financial ratios.
+- **Risk Assessment:** Support financial risk evaluation.
+- **Authentication:** Login, registration, and password recovery interfaces.
+- **Modern UI:** Responsive interface with light and dark themes.
+
+## 🛠️ Tech Stack
+
+- **Framework:** Next.js (App Router)
+- **Language:** TypeScript
+- **UI:** React, Tailwind CSS, shadcn/ui
+- **Backend / Database:** Supabase
+- **Additional Configuration:** Firebase
+- **Icons:** Lucide React
+
+## 📁 Project Structure
+
+```text
+findue/
+├── src/
+│   ├── app/
+│   │   ├── dashboard/
+│   │   ├── login/
+│   │   ├── register/
+│   │   ├── forgot-password/
+│   │   └── reset-password/
+│   ├── components/
+│   │   ├── dashboard/
+│   │   ├── landing/
+│   │   └── ui/
+│   ├── lib/
+│   │   ├── supabase/
+│   │   └── firebase/
+│   └── proxy.ts
+├── components.json
+├── package.json
+└── README.md
+```
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- Node.js
+- npm
+- Supabase project credentials, if using Supabase features
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/adityadahake25/FinDue.git
+cd FinDue
+```
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Configure environment variables
+
+Create a `.env.local` file in the project root and add the environment variables required by your application.
+
+Example for Supabase:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_publishable_key
+```
+
+Use the exact variable names expected by your application. Configure Firebase variables too if your implementation requires them.
+
+Never commit real credentials or secret keys to GitHub.
+
+### 4. Start the development server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 📦 Available Scripts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run dev      # Start development server
+npm run build    # Build for production
+npm run start    # Start production server
+npm run lint     # Run lint checks, if configured
+```
 
-## Learn More
+## 🔐 Security
 
-To learn more about Next.js, take a look at the following resources:
+- Keep environment variables and private credentials out of version control.
+- Apply appropriate authentication and authorization checks.
+- Protect sensitive financial information.
+- Validate user input and secure database access.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 🗺️ Future Enhancements
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- Automated financial risk scoring
+- Advanced financial ratio analysis
+- AI-assisted financial insights
+- Interactive financial visualizations
+- Exportable due-diligence reports
 
-## Deploy on Vercel
+## 👨‍💻 Author
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Aditya Dahake**
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+GitHub: [@adityadahake25](https://github.com/adityadahake25)
+
+---
+
+*FinDue — Making financial due diligence more accessible and insightful.*
