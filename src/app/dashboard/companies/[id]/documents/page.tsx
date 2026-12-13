@@ -1,15 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Copy,
+  Eye,
   FileSpreadsheet,
   FileText,
   LoaderCircle,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -27,6 +30,16 @@ type DocumentRecord = {
   storage_path: string;
   status: "uploaded" | "processing" | "processed" | "failed";
   uploaded_at: string;
+};
+
+type ExtractionData = {
+  documentId: string;
+  fileName: string;
+  status: string;
+  extractedText: string;
+  pageCount: number;
+  characterCount: number;
+  createdAt: string;
 };
 
 const BUCKET_NAME = "financial-documents";
@@ -61,6 +74,7 @@ function getFileIcon(fileType: string) {
 export default function CompanyDocumentsPage() {
   const params = useParams<{ id: string }>();
   const companyId = params.id;
+  const router = useRouter();
   const supabase = createClient();
 
   const [company, setCompany] = useState<Company | null>(null);
@@ -70,6 +84,14 @@ export default function CompanyDocumentsPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  const [viewingDocument, setViewingDocument] = useState<ExtractionData | null>(
+    null,
+  );
+
+  const [viewLoadingId, setViewLoadingId] = useState<string | null>(null);
+  const [viewError, setViewError] = useState("");
+  const [copyMessage, setCopyMessage] = useState("");
 
   const loadPageData = useCallback(async () => {
     setLoading(true);
@@ -134,6 +156,10 @@ export default function CompanyDocumentsPage() {
 
     setUploading(true);
 
+    let uploadedCount = 0;
+    let processedPdfCount = 0;
+    const extractionFailures: string[] = [];
+
     try {
       const {
         data: { user },
@@ -145,8 +171,8 @@ export default function CompanyDocumentsPage() {
       }
 
       for (const file of files) {
-        if (file.size > MAX_FILE_SIZE) {
-          throw new Error(`${file.name} exceeds the 10 MB limit.`);
+        if (file.size === 0 || file.size > MAX_FILE_SIZE) {
+          throw new Error(`${file.name} must be between 1 byte and 10 MB.`);
         }
 
         if (!ALLOWED_TYPES.includes(file.type)) {
@@ -155,10 +181,11 @@ export default function CompanyDocumentsPage() {
           );
         }
 
-        // The first folder must be the authenticated user's ID.
+        // Create a unique Storage path for this document.
         const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const storagePath = `${user.id}/${companyId}/${crypto.randomUUID()}-${safeFileName}`;
 
+        // 1. Upload the file to Supabase Storage.
         const { error: storageError } = await supabase.storage
           .from(BUCKET_NAME)
           .upload(storagePath, file, {
@@ -168,7 +195,8 @@ export default function CompanyDocumentsPage() {
 
         if (storageError) throw storageError;
 
-        const { error: databaseError } = await supabase
+        // 2. Insert metadata and retrieve the new document ID.
+        const { data: document, error: databaseError } = await supabase
           .from("documents")
           .insert({
             user_id: user.id,
@@ -178,24 +206,73 @@ export default function CompanyDocumentsPage() {
             file_size: file.size,
             storage_path: storagePath,
             status: "uploaded",
-          });
+          })
+          .select("id")
+          .single();
 
-        if (databaseError) {
-          // Roll back the uploaded file if metadata saving fails.
+        if (databaseError || !document) {
+          // Roll back Storage upload if metadata saving fails.
           await supabase.storage.from(BUCKET_NAME).remove([storagePath]);
-          throw databaseError;
+
+          throw databaseError ?? new Error("Could not save document metadata.");
+        }
+
+        uploadedCount++;
+
+        // 3. Automatically process PDFs.
+        // CSV and Excel uploads remain unchanged.
+        if (file.type === "application/pdf") {
+          try {
+            const response = await fetch("/api/documents/extract", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                documentId: document.id,
+              }),
+            });
+
+            const result = await response.json().catch(() => null);
+
+            if (!response.ok) {
+              extractionFailures.push(
+                `${file.name}: ${result?.error ?? "PDF extraction failed."}`,
+              );
+            } else {
+              processedPdfCount++;
+            }
+          } catch {
+            extractionFailures.push(
+              `${file.name}: Could not connect to the PDF extraction API. Check your server.`,
+            );
+          }
         }
       }
 
-      setMessage(
-        files.length === 1
-          ? "Document uploaded successfully."
-          : `${files.length} documents uploaded successfully.`,
-      );
-
+      // 4. Refresh the documents list with updated statuses.
       await loadPageData();
+
+      if (uploadedCount > 0) {
+        setMessage(
+          `${uploadedCount} document(s) uploaded successfully. ${
+            processedPdfCount > 0
+              ? `${processedPdfCount} PDF(s) processed successfully.`
+              : ""
+          }`,
+        );
+      }
+
+      if (extractionFailures.length > 0) {
+        setError(
+          `Some PDFs could not be processed:\n${extractionFailures.join("\n")}`,
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Document upload failed.");
+
+      // Refresh in case a file was uploaded before an error occurred.
+      await loadPageData();
     } finally {
       setUploading(false);
       input.value = "";
@@ -263,6 +340,49 @@ export default function CompanyDocumentsPage() {
       );
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleViewText(document: DocumentRecord) {
+    setViewError("");
+    setCopyMessage("");
+    setViewingDocument(null);
+    setViewLoadingId(document.id);
+
+    try {
+      const response = await fetch(
+        `/api/documents/extract?documentId=${encodeURIComponent(document.id)}`,
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Could not retrieve extracted document text.",
+        );
+      }
+
+      setViewingDocument(result as ExtractionData);
+    } catch (err) {
+      setViewError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while loading extracted text.",
+      );
+    } finally {
+      setViewLoadingId(null);
+    }
+  }
+
+  async function handleCopyText() {
+    if (!viewingDocument) return;
+
+    try {
+      await navigator.clipboard.writeText(viewingDocument.extractedText);
+
+      setCopyMessage("Text copied successfully!");
+    } catch {
+      setCopyMessage("Could not copy text. Please try again.");
     }
   }
 
@@ -410,24 +530,140 @@ export default function CompanyDocumentsPage() {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => void handleDelete(document)}
-                    disabled={deletingId === document.id}
-                    className="inline-flex items-center justify-center gap-2 self-start rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50 sm:self-center"
-                  >
-                    {deletingId === document.id ? (
-                      <LoaderCircle className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    {document.file_type === "application/pdf" &&
+                      document.status === "processed" && (
+                        <button
+                          onClick={() => void handleViewText(document)}
+                          disabled={viewLoadingId === document.id}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
+                        >
+                          {viewLoadingId === document.id ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                          View Text
+                        </button>
+                      )}
+
+                    {[
+                      "text/csv",
+                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      "application/vnd.ms-excel",
+                    ].includes(document.file_type) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          router.push(
+                            `/dashboard/companies/${companyId}/financial-records?documentId=${encodeURIComponent(document.id)}`,
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#3a56b5]/30 px-3 py-2 text-sm font-medium text-[#3a56b5] hover:bg-[#3a56b5]/10 dark:text-blue-300"
+                      >
+                        <FileSpreadsheet className="h-4 w-4" />
+                        Import to Financial Records
+                      </button>
                     )}
-                    Delete
-                  </button>
+
+                    <button
+                      onClick={() => void handleDelete(document)}
+                      disabled={deletingId === document.id}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      {deletingId === document.id ? (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      Delete
+                    </button>
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
       </section>
+      {/* Extracted Document Text Viewer */}
+      {viewingDocument && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setViewingDocument(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="document-viewer-title"
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border bg-card shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-4 border-b p-5">
+              <div className="min-w-0">
+                <h2
+                  id="document-viewer-title"
+                  className="text-lg font-semibold"
+                >
+                  Extracted Document Text
+                </h2>
+
+                <p className="mt-1 break-all text-sm text-muted-foreground">
+                  {viewingDocument.fileName}
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-3 text-xs text-muted-foreground">
+                  <span>
+                    {viewingDocument.pageCount}{" "}
+                    {viewingDocument.pageCount === 1 ? "Page" : "Pages"}
+                  </span>
+
+                  <span>
+                    {viewingDocument.characterCount.toLocaleString()} Characters
+                  </span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setViewingDocument(null)}
+                className="rounded-lg p-2 hover:bg-muted"
+                aria-label="Close document viewer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Extracted Text */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-5">
+              <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-foreground">
+                {viewingDocument.extractedText}
+              </pre>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex flex-col-reverse justify-between gap-3 border-t p-4 sm:flex-row sm:items-center">
+              <div className="text-sm text-muted-foreground">{copyMessage}</div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setViewingDocument(null)}
+                  className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
+                >
+                  Close
+                </button>
+
+                <button
+                  onClick={() => void handleCopyText()}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+                >
+                  <Copy className="h-4 w-4" />
+                  Copy Text
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

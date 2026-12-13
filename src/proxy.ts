@@ -21,6 +21,7 @@ export async function proxy(request: NextRequest) {
       getAll() {
         return request.cookies.getAll();
       },
+
       setAll(cookiesToSet) {
         cookiesToSet.forEach(({ name, value }) => {
           request.cookies.set(name, value);
@@ -37,14 +38,13 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  // Validate the user's authentication with Supabase.
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+  // Verify the user's JWT and retrieve its claims.
+  const { data, error } = await supabase.auth.getClaims();
 
-  // Protect the dashboard and its nested routes.
-  if (request.nextUrl.pathname.startsWith("/dashboard") && (error || !user)) {
+  const claims = data?.claims;
+
+  // Protect dashboard and all nested routes.
+  if (error || !claims?.sub) {
     const redirectUrl = request.nextUrl.clone();
 
     redirectUrl.pathname = "/login";
@@ -53,7 +53,7 @@ export async function proxy(request: NextRequest) {
 
     const redirectResponse = NextResponse.redirect(redirectUrl);
 
-    // Preserve any refreshed authentication cookies.
+    // Preserve refreshed authentication cookies.
     supabaseResponse.cookies.getAll().forEach((cookie) => {
       redirectResponse.cookies.set(cookie);
     });
@@ -65,7 +65,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-  ],
+  matcher: ["/dashboard/:path*"],
 };

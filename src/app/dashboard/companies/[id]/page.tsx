@@ -12,6 +12,8 @@ import {
   Pencil,
   ShieldCheck,
   TrendingUp,
+  ArrowUpRight,
+  ChartNoAxesCombined,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -121,20 +123,31 @@ export default function CompanyDetailsPage() {
       description:
         "Organize revenue, expenses, assets, liabilities, and yearly financial data.",
       icon: TrendingUp,
-      status: "Coming next",
+      href: `/dashboard/companies/${companyId}/financial-records`,
+      status: "Manage financial records",
+    },
+    {
+      title: "Financial Ratios",
+      description:
+        "Analyse liquidity, debt, profitability, and asset efficiency using calculated financial ratios.",
+      icon: ChartNoAxesCombined,
+      href: `/dashboard/companies/${companyId}/financial-ratios`,
+      status: "View financial ratios",
     },
     {
       title: "Documents",
       description:
         "Upload and manage the company's financial statements and supporting files.",
       icon: FileText,
-      status: "Coming next",
+      href: `/dashboard/companies/${companyId}/documents`,
+      status: "Upload and view documents",
     },
     {
       title: "Risk Assessment",
       description: "Review financial risk indicators and assessment results.",
       icon: ShieldCheck,
-      status: "Coming next",
+      href: `/dashboard/companies/${companyId}/risk-assessment`,
+      status: "View risk assessment",
     },
   ];
 
@@ -200,31 +213,41 @@ export default function CompanyDetailsPage() {
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {features.map((feature) => {
             const Icon = feature.icon;
 
             return (
-              <div
+              <Link
                 key={feature.title}
-                className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                href={feature.href}
+                className="group rounded-2xl border border-slate-200 bg-white p-5 transition hover:-translate-y-1 hover:border-[#3a56b5]/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3a56b5] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500/50"
               >
-                <div className="flex size-11 items-center justify-center rounded-xl bg-blue-50 text-[#3a56b5] dark:bg-blue-950 dark:text-blue-300">
-                  <Icon size={21} />
+                <div className="flex items-center justify-between">
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-blue-50 text-[#3a56b5] dark:bg-blue-950 dark:text-blue-300">
+                    <Icon size={21} />
+                  </div>
+
+                  <ArrowUpRight
+                    size={19}
+                    className="text-slate-400 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[#3a56b5] dark:group-hover:text-blue-400"
+                  />
                 </div>
 
-                <h3 className="mt-4 font-semibold">{feature.title}</h3>
+                <h3 className="mt-4 font-semibold transition group-hover:text-[#3a56b5] dark:group-hover:text-blue-400">
+                  {feature.title}
+                </h3>
 
                 <p className="mt-2 min-h-12 text-sm leading-6 text-slate-500 dark:text-slate-400">
                   {feature.description}
                 </p>
 
                 <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+                  <span className="text-xs font-medium text-[#3a56b5] dark:text-blue-400">
                     {feature.status}
                   </span>
                 </div>
-              </div>
+              </Link>
             );
           })}
         </div>

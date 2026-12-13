@@ -457,34 +457,43 @@ export default function CompaniesPage() {
                 key={company.id}
                 className="flex flex-col gap-4 px-5 py-5 transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40 sm:flex-row sm:items-center sm:px-6"
               >
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#3a56b5] dark:bg-blue-950 dark:text-blue-300">
-                  <Building2 size={21} />
-                </div>
+                <Link
+                  href={`/dashboard/companies/${company.id}`}
+                  className="flex min-w-0 flex-1 items-start gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#3a56b5]"
+                  aria-label={`Open ${company.name}`}
+                >
+                  <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#3a56b5] dark:bg-blue-950 dark:text-blue-300">
+                    <Building2 size={21} />
+                  </div>
 
-                <div className="min-w-0 flex-1">
-                  <Link
-                    href={`/dashboard/companies/${company.id}`}
-                    className="truncate font-semibold transition hover:text-[#3a56b5] hover:underline dark:hover:text-blue-400"
-                  >
-                    {company.name}
-                  </Link>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    {company.industry || "Industry not specified"}
-                  </p>
-                  {company.description && (
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600 dark:text-slate-300">
-                      {company.description}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold transition hover:text-[#3a56b5] hover:underline dark:hover:text-blue-400">
+                      {company.name}
                     </p>
-                  )}
-                  <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-                    Added{" "}
-                    {new Date(company.created_at).toLocaleDateString("en-IN", {
-                      day: "2-digit",
-                      month: "short",
-                      year: "numeric",
-                    })}
-                  </p>
-                </div>
+
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      {company.industry || "Industry not specified"}
+                    </p>
+
+                    {company.description && (
+                      <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600 dark:text-slate-300">
+                        {company.description}
+                      </p>
+                    )}
+
+                    <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
+                      Added{" "}
+                      {new Date(company.created_at).toLocaleDateString(
+                        "en-IN",
+                        {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        },
+                      )}
+                    </p>
+                  </div>
+                </Link>
 
                 <div className="flex shrink-0 items-center gap-2">
                   <button
