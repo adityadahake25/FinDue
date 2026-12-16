@@ -219,6 +219,7 @@ export async function POST(request: Request) {
     // 8. Save the extracted text and metadata.
     const { error: saveError } = await supabase
       .from("document_extractions")
+
       .upsert(
         {
           document_id: document.id,
@@ -226,6 +227,12 @@ export async function POST(request: Request) {
           extracted_text: extractedText,
           page_count: result.pages.length,
           character_count: extractedText.length,
+
+          // Preserve individual PDF pages for AI source references.
+          page_texts: result.pages.map((page) => ({
+            page: page.num,
+            text: page.text,
+          })),
         },
         { onConflict: "document_id" },
       );

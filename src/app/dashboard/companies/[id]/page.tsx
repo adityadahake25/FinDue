@@ -14,6 +14,7 @@ import {
   TrendingUp,
   ArrowUpRight,
   ChartNoAxesCombined,
+  ChartColumnIncreasing,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -127,6 +128,14 @@ export default function CompanyDetailsPage() {
       status: "Manage financial records",
     },
     {
+      title: "Financial Analysis",
+      description:
+        "Visualize financial performance, revenue trends, profitability, cash flow, and year-over-year growth.",
+      icon: ChartColumnIncreasing,
+      href: `/dashboard/companies/${companyId}/financial-analysis`,
+      status: "View financial analysis",
+    },
+    {
       title: "Financial Ratios",
       description:
         "Analyse liquidity, debt, profitability, and asset efficiency using calculated financial ratios.",
@@ -174,6 +183,7 @@ export default function CompanyDetailsPage() {
               <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
                 {company.name}
               </h1>
+
               <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                 Company saved
               </span>
@@ -208,12 +218,13 @@ export default function CompanyDetailsPage() {
       <section>
         <div className="mb-4">
           <h2 className="text-lg font-bold">Financial due diligence</h2>
+
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             Your company's financial analysis workspace.
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {features.map((feature) => {
             const Icon = feature.icon;
 

@@ -1,0 +1,1185 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  ArrowLeft,
+  Activity,
+  BarChart3,
+  BriefcaseBusiness,
+  LoaderCircle,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import {
+  ResponsiveContainer,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Legend,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  AreaChart,
+  Area,
+  ReferenceLine,
+} from "recharts";
+
+/* -------------------------------------------------------
+   FINANCIAL DASHBOARD THEME
+------------------------------------------------------- */
+
+const COLORS = {
+  primary: "#596BCB",
+  teal: "#2CA99A",
+  amber: "#E5A94F",
+  coral: "#E47E78",
+  violet: "#9278C8",
+  sky: "#65A5D7",
+  grid: "#94A3B8",
+  text: "#64748B",
+};
+
+const chartTooltipStyle = {
+  backgroundColor: "#ffffff",
+  border: "1px solid #e2e8f0",
+  borderRadius: "12px",
+  padding: "10px 14px",
+  boxShadow: "0 8px 24px rgba(15, 23, 42, 0.10)",
+};
+
+const axisStyle = {
+  fontSize: 11,
+  fill: "#64748B",
+};
+
+const gridStyle = {
+  stroke: "#94A3B8",
+  strokeDasharray: "4 5",
+  opacity: 0.22,
+};
+
+/* -------------------------------------------------------
+   TYPES
+------------------------------------------------------- */
+
+type FinancialRecord = {
+  id: string;
+  fiscal_year: number;
+  currency: string;
+  revenue: number | null;
+  expenses: number | null;
+  net_profit: number | null;
+  total_assets: number | null;
+  total_liabilities: number | null;
+  total_debt: number | null;
+  operating_cash_flow: number | null;
+};
+
+type Company = {
+  id: string;
+  name: string;
+};
+
+type ChartRecord = FinancialRecord;
+
+/* -------------------------------------------------------
+   HELPERS
+------------------------------------------------------- */
+
+function toNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function formatAmount(value: number | null, currency: string): string {
+  if (value === null) return "Unavailable";
+
+  try {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+    }).format(value);
+  } catch {
+    return `${currency} ${value.toLocaleString("en-IN", {
+      maximumFractionDigits: 0,
+    })}`;
+  }
+}
+
+function formatCompact(value: number, currency: string): string {
+  const compact = new Intl.NumberFormat("en-IN", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+
+  return `${currency} ${compact}`;
+}
+
+function calculateGrowth(
+  current: number | null,
+  previous: number | null,
+): number | null {
+  if (current === null || previous === null || previous === 0) {
+    return null;
+  }
+
+  const result = ((current - previous) / Math.abs(previous)) * 100;
+
+  return Number.isFinite(result) ? result : null;
+}
+
+function formatPercentage(value: number | null): string {
+  if (value === null) return "Unavailable";
+
+  return `${value.toLocaleString("en-IN", {
+    maximumFractionDigits: 2,
+  })}%`;
+}
+
+/* -------------------------------------------------------
+   REUSABLE COMPONENTS
+------------------------------------------------------- */
+
+function SummaryCard({
+  title,
+  value,
+  description,
+  icon: Icon,
+  accent,
+}: {
+  title: string;
+  value: string;
+  description: string;
+  icon: typeof TrendingUp;
+  accent: string;
+}) {
+  return (
+    <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900">
+      <div
+        className="absolute left-0 top-0 h-1 w-full opacity-90"
+        style={{ backgroundColor: accent }}
+      />
+
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+            {title}
+          </p>
+
+          <p className="mt-3 break-words text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            {value}
+          </p>
+        </div>
+
+        <div
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl"
+          style={{
+            backgroundColor: `${accent}18`,
+            color: accent,
+          }}
+        >
+          <Icon size={21} />
+        </div>
+      </div>
+
+      <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">
+        {description}
+      </p>
+    </div>
+  );
+}
+
+function ChartCard({
+  title,
+  description,
+  tag,
+  children,
+}: {
+  title: string;
+  description: string;
+  tag: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-2 pt-5 sm:px-6">
+        <div className="min-w-0">
+          <h2 className="font-bold tracking-tight text-slate-900 dark:text-white">
+            {title}
+          </h2>
+
+          <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        </div>
+
+        <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+          {tag}
+        </span>
+      </div>
+
+      <div className="h-72 min-w-0 w-full px-2 pb-4 pt-3 sm:px-4">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/* -------------------------------------------------------
+   PAGE
+------------------------------------------------------- */
+
+export default function FinancialAnalysisPage() {
+  const params = useParams<{ id: string }>();
+  const companyId = params.id;
+
+  const [company, setCompany] = useState<Company | null>(null);
+  const [records, setRecords] = useState<ChartRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setError("Please sign in to view financial analysis.");
+        return;
+      }
+
+      const { data: companyData, error: companyError } = await supabase
+        .from("companies")
+        .select("id, name")
+        .eq("id", companyId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (companyError) throw companyError;
+
+      if (!companyData) {
+        setError("Company not found or you do not have access to it.");
+        return;
+      }
+
+      setCompany(companyData as Company);
+
+      const { data: recordsData, error: recordsError } = await supabase
+        .from("financial_records")
+        .select(
+          "id, fiscal_year, currency, revenue, expenses, net_profit, total_assets, total_liabilities, total_debt, operating_cash_flow",
+        )
+        .eq("company_id", companyId)
+        .eq("user_id", user.id)
+        .order("fiscal_year", { ascending: false });
+
+      if (recordsError) throw recordsError;
+
+      const normalizedRecords: ChartRecord[] = (recordsData ?? []).map(
+        (record) => ({
+          id: record.id,
+          fiscal_year: Number(record.fiscal_year),
+          currency: record.currency || "INR",
+          revenue: toNumber(record.revenue),
+          expenses: toNumber(record.expenses),
+          net_profit: toNumber(record.net_profit),
+          total_assets: toNumber(record.total_assets),
+          total_liabilities: toNumber(record.total_liabilities),
+          total_debt: toNumber(record.total_debt),
+          operating_cash_flow: toNumber(record.operating_cash_flow),
+        }),
+      );
+
+      setRecords(normalizedRecords);
+    } catch (err) {
+      console.error("Error loading financial analysis:", err);
+      setError("Unable to load financial analysis. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId]);
+
+  useEffect(() => {
+    if (companyId) {
+      void loadData();
+    }
+  }, [companyId, loadData]);
+
+  /* -------------------------------------------------------
+     DATA PREPARATION
+  ------------------------------------------------------- */
+
+  const latestRecord = records[0] ?? null;
+  const selectedCurrency = latestRecord?.currency || "INR";
+
+  // Different currencies must never be combined in the charts.
+  const currencyRecords = records.filter(
+    (record) => record.currency === selectedCurrency,
+  );
+
+  const chartRecords = [...currencyRecords].sort(
+    (a, b) => a.fiscal_year - b.fiscal_year,
+  );
+
+  const excludedRecords = records.length - currencyRecords.length;
+
+  const revenueChartData = chartRecords.map((record) => ({
+    year: String(record.fiscal_year),
+    revenue: record.revenue,
+    expenses: record.expenses,
+  }));
+
+  const profitChartData = chartRecords.map((record) => ({
+    year: String(record.fiscal_year),
+    netProfit: record.net_profit,
+  }));
+
+  const marginChartData = chartRecords.map((record) => ({
+    year: String(record.fiscal_year),
+    margin:
+      record.revenue !== null &&
+      record.revenue !== 0 &&
+      record.net_profit !== null
+        ? (record.net_profit / record.revenue) * 100
+        : null,
+  }));
+
+  const positionChartData = chartRecords.map((record) => ({
+    year: String(record.fiscal_year),
+    assets: record.total_assets,
+    liabilities: record.total_liabilities,
+    debt: record.total_debt,
+  }));
+
+  const cashFlowChartData = chartRecords.map((record) => ({
+    year: String(record.fiscal_year),
+    operatingCashFlow: record.operating_cash_flow,
+  }));
+
+  const growthChartData = chartRecords.map((record, index) => {
+    const previous = chartRecords[index - 1];
+
+    return {
+      year: String(record.fiscal_year),
+      revenueGrowth: previous
+        ? calculateGrowth(record.revenue, previous.revenue)
+        : null,
+      profitGrowth: previous
+        ? calculateGrowth(record.net_profit, previous.net_profit)
+        : null,
+    };
+  });
+
+  const latestMargin =
+    latestRecord?.revenue !== null &&
+    latestRecord?.revenue !== undefined &&
+    latestRecord.revenue !== 0 &&
+    latestRecord.net_profit !== null
+      ? (latestRecord.net_profit / latestRecord.revenue) * 100
+      : null;
+
+  /* -------------------------------------------------------
+     UI
+  ------------------------------------------------------- */
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-7 text-slate-900 dark:text-slate-100">
+      {/* PAGE HEADER */}
+
+      <div>
+        <Link
+          href={`/dashboard/companies/${companyId}`}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 transition hover:text-[#596BCB] dark:text-slate-400 dark:hover:text-[#9BA8F0]"
+        >
+          <ArrowLeft size={16} />
+          Back to Company
+        </Link>
+
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-[#596BCB]/10 text-[#596BCB]">
+                <BarChart3 size={18} />
+              </span>
+
+              <span className="text-xs font-semibold uppercase tracking-widest text-[#596BCB] dark:text-[#9BA8F0]">
+                Financial Intelligence
+              </span>
+            </div>
+
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+              Financial Analysis
+            </h1>
+
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              {company
+                ? `Performance insights and financial trends for ${company.name}`
+                : "Understand financial performance through visual insights."}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ERROR */}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+        >
+          {error}
+        </div>
+      )}
+
+      {/* LOADING */}
+
+      {loading ? (
+        <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <LoaderCircle size={22} className="animate-spin" />
+          Loading financial analysis...
+        </div>
+      ) : !error && records.length === 0 ? (
+        /* EMPTY STATE */
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+          <BarChart3 className="mx-auto text-[#596BCB]" size={36} />
+
+          <h2 className="mt-4 font-semibold">No financial records available</h2>
+
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Add financial records to unlock financial charts and performance
+            insights.
+          </p>
+
+          <Link
+            href={`/dashboard/companies/${companyId}/financial-records`}
+            className="mt-5 inline-flex rounded-xl bg-[#596BCB] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#4658B5]"
+          >
+            Go to Financial Records
+          </Link>
+        </section>
+      ) : !error && latestRecord ? (
+        <>
+          {/* OVERVIEW BANNER */}
+
+          <section className="relative overflow-hidden rounded-2xl border border-[#596BCB]/20 bg-gradient-to-r from-[#596BCB]/10 via-[#596BCB]/5 to-[#2CA99A]/10 p-5 dark:border-[#596BCB]/30 dark:from-[#596BCB]/20 dark:via-[#596BCB]/10 dark:to-[#2CA99A]/10 sm:p-6">
+            <div className="relative flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  Financial overview
+                </p>
+
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                  Latest available fiscal year:{" "}
+                  <span className="font-semibold">
+                    {latestRecord.fiscal_year}
+                  </span>
+                </p>
+
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Historical performance is displayed chronologically using
+                  {` ${selectedCurrency} `}records.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl border border-white/70 bg-white/80 px-4 py-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900/80">
+                <span className="size-2 rounded-full bg-[#2CA99A]" />
+                <span className="text-sm font-bold text-slate-800 dark:text-white">
+                  {selectedCurrency}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {excludedRecords > 0 && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
+            >
+              {excludedRecords} record(s) with a different currency have been
+              excluded from the charts to avoid combining different currencies.
+            </div>
+          )}
+
+          {/* SUMMARY CARDS */}
+
+          <section>
+            <div className="mb-4">
+              <h2 className="text-lg font-bold tracking-tight">
+                Financial Summary
+              </h2>
+
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Key financial figures for fiscal year {latestRecord.fiscal_year}
+                .
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <SummaryCard
+                title="Total Revenue"
+                value={formatAmount(latestRecord.revenue, selectedCurrency)}
+                description="Total income generated during this fiscal year."
+                icon={TrendingUp}
+                accent={COLORS.primary}
+              />
+
+              <SummaryCard
+                title="Total Expenses"
+                value={formatAmount(latestRecord.expenses, selectedCurrency)}
+                description="Total expenses reported during this fiscal year."
+                icon={Wallet}
+                accent={COLORS.amber}
+              />
+
+              <SummaryCard
+                title="Net Profit"
+                value={formatAmount(latestRecord.net_profit, selectedCurrency)}
+                description={`Profit margin: ${formatPercentage(latestMargin)}`}
+                icon={Activity}
+                accent={COLORS.teal}
+              />
+
+              <SummaryCard
+                title="Total Assets"
+                value={formatAmount(
+                  latestRecord.total_assets,
+                  selectedCurrency,
+                )}
+                description="Total assets reported for this fiscal year."
+                icon={BriefcaseBusiness}
+                accent={COLORS.violet}
+              />
+            </div>
+          </section>
+
+          {/* CHARTS */}
+
+          <section>
+            <div className="mb-5">
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-bold tracking-tight">
+                  Financial Performance
+                </h2>
+
+                <span className="rounded-full bg-[#596BCB]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#596BCB] dark:text-[#A8B3F4]">
+                  Analytics
+                </span>
+              </div>
+
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Explore revenue, profitability, financial position and growth
+                across fiscal years.
+              </p>
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              {/* REVENUE VS EXPENSES */}
+
+              <ChartCard
+                title="Revenue vs Expenses"
+                description="See how much the company earns compared with what it spends."
+                tag="Performance"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={revenueChartData}
+                    margin={{ top: 10, right: 8, left: 12, bottom: 4 }}
+                    barGap={8}
+                  >
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) =>
+                        formatCompact(Number(value), selectedCurrency)
+                      }
+                      width={78}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        formatAmount(Number(value), selectedCurrency)
+                      }
+                      cursor={{ fill: "#596BCB", opacity: 0.06 }}
+                    />
+
+                    <Legend
+                      verticalAlign="top"
+                      align="right"
+                      iconType="circle"
+                      iconSize={8}
+                      wrapperStyle={{
+                        fontSize: 11,
+                        paddingBottom: 18,
+                      }}
+                    />
+
+                    <Bar
+                      dataKey="revenue"
+                      name="Revenue"
+                      fill={COLORS.primary}
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={34}
+                    />
+
+                    <Bar
+                      dataKey="expenses"
+                      name="Expenses"
+                      fill={COLORS.amber}
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={34}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </ChartCard>
+
+              {/* NET PROFIT */}
+
+              <ChartCard
+                title="Net Profit Trend"
+                description="Follow how the company's profit changes from year to year."
+                tag="Profitability"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={profitChartData}
+                    margin={{ top: 12, right: 12, left: 12, bottom: 4 }}
+                  >
+                    <defs>
+                      <linearGradient
+                        id="profitGradient"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={COLORS.teal}
+                          stopOpacity={0.38}
+                        />
+                        <stop
+                          offset="95%"
+                          stopColor={COLORS.teal}
+                          stopOpacity={0.02}
+                        />
+                      </linearGradient>
+                    </defs>
+
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) =>
+                        formatCompact(Number(value), selectedCurrency)
+                      }
+                      width={78}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        formatAmount(Number(value), selectedCurrency)
+                      }
+                    />
+
+                    <Area
+                      type="monotone"
+                      dataKey="netProfit"
+                      name="Net Profit"
+                      stroke={COLORS.teal}
+                      strokeWidth={3}
+                      fill="url(#profitGradient)"
+                      activeDot={{
+                        r: 6,
+                        fill: COLORS.teal,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      connectNulls={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </ChartCard>
+
+              {/* PROFIT MARGIN */}
+
+              <ChartCard
+                title="Net Profit Margin"
+                description="Understand how much profit remains from every unit of revenue."
+                tag="Efficiency"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={marginChartData}
+                    margin={{ top: 16, right: 16, left: 8, bottom: 4 }}
+                  >
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) => `${value}%`}
+                      width={55}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        value === null || value === undefined
+                          ? "Unavailable"
+                          : `${Number(value).toFixed(2)}%`
+                      }
+                    />
+
+                    <ReferenceLine
+                      y={0}
+                      stroke="#94A3B8"
+                      strokeDasharray="4 4"
+                      opacity={0.5}
+                    />
+
+                    <Line
+                      type="monotone"
+                      dataKey="margin"
+                      name="Net Profit Margin"
+                      stroke={COLORS.violet}
+                      strokeWidth={3}
+                      dot={{
+                        r: 5,
+                        fill: COLORS.violet,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      activeDot={{
+                        r: 7,
+                        fill: COLORS.violet,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      connectNulls={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </ChartCard>
+
+              {/* FINANCIAL POSITION */}
+
+              <ChartCard
+                title="Financial Position"
+                description="Compare the company's assets, liabilities and total debt."
+                tag="Stability"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={positionChartData}
+                    margin={{ top: 10, right: 8, left: 12, bottom: 4 }}
+                    barGap={5}
+                  >
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) =>
+                        formatCompact(Number(value), selectedCurrency)
+                      }
+                      width={78}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        formatAmount(Number(value), selectedCurrency)
+                      }
+                    />
+
+                    <Legend
+                      verticalAlign="top"
+                      align="right"
+                      iconType="circle"
+                      iconSize={8}
+                      wrapperStyle={{
+                        fontSize: 11,
+                        paddingBottom: 18,
+                      }}
+                    />
+
+                    <Bar
+                      dataKey="assets"
+                      name="Assets"
+                      fill={COLORS.primary}
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={25}
+                    />
+
+                    <Bar
+                      dataKey="liabilities"
+                      name="Liabilities"
+                      fill={COLORS.coral}
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={25}
+                    />
+
+                    <Bar
+                      dataKey="debt"
+                      name="Debt"
+                      fill={COLORS.amber}
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={25}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </ChartCard>
+
+              {/* OPERATING CASH FLOW */}
+
+              <ChartCard
+                title="Operating Cash Flow"
+                description="Track the cash generated or used by normal business operations."
+                tag="Cash Flow"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={cashFlowChartData}
+                    margin={{ top: 12, right: 12, left: 12, bottom: 4 }}
+                  >
+                    <defs>
+                      <linearGradient
+                        id="cashFlowGradient"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={COLORS.sky}
+                          stopOpacity={0.4}
+                        />
+                        <stop
+                          offset="95%"
+                          stopColor={COLORS.sky}
+                          stopOpacity={0.02}
+                        />
+                      </linearGradient>
+                    </defs>
+
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) =>
+                        formatCompact(Number(value), selectedCurrency)
+                      }
+                      width={78}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        formatAmount(Number(value), selectedCurrency)
+                      }
+                    />
+
+                    <ReferenceLine
+                      y={0}
+                      stroke="#94A3B8"
+                      strokeDasharray="4 4"
+                      opacity={0.5}
+                    />
+
+                    <Area
+                      type="monotone"
+                      dataKey="operatingCashFlow"
+                      name="Operating Cash Flow"
+                      stroke={COLORS.sky}
+                      strokeWidth={3}
+                      fill="url(#cashFlowGradient)"
+                      activeDot={{
+                        r: 6,
+                        fill: COLORS.sky,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      connectNulls={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </ChartCard>
+
+              {/* YEAR OVER YEAR GROWTH */}
+
+              <ChartCard
+                title="Year-over-Year Growth"
+                description="See how revenue and net profit change compared with the previous available year."
+                tag="Growth"
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={growthChartData}
+                    margin={{ top: 12, right: 12, left: 8, bottom: 4 }}
+                  >
+                    <CartesianGrid {...gridStyle} vertical={false} />
+
+                    <XAxis
+                      dataKey="year"
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={8}
+                    />
+
+                    <YAxis
+                      tick={axisStyle}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(value) => `${value}%`}
+                      width={55}
+                    />
+
+                    <Tooltip
+                      contentStyle={chartTooltipStyle}
+                      labelStyle={{
+                        color: "#0f172a",
+                        fontWeight: 700,
+                        marginBottom: 6,
+                      }}
+                      formatter={(value) =>
+                        value === null || value === undefined
+                          ? "Unavailable"
+                          : `${Number(value).toFixed(2)}%`
+                      }
+                    />
+
+                    <ReferenceLine
+                      y={0}
+                      stroke="#94A3B8"
+                      strokeDasharray="4 4"
+                      opacity={0.6}
+                    />
+
+                    <Legend
+                      verticalAlign="top"
+                      align="right"
+                      iconType="circle"
+                      iconSize={8}
+                      wrapperStyle={{
+                        fontSize: 11,
+                        paddingBottom: 18,
+                      }}
+                    />
+
+                    <Line
+                      type="monotone"
+                      dataKey="revenueGrowth"
+                      name="Revenue Growth"
+                      stroke={COLORS.primary}
+                      strokeWidth={3}
+                      dot={{
+                        r: 4,
+                        fill: COLORS.primary,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      connectNulls={false}
+                    />
+
+                    <Line
+                      type="monotone"
+                      dataKey="profitGrowth"
+                      name="Profit Growth"
+                      stroke={COLORS.teal}
+                      strokeWidth={3}
+                      dot={{
+                        r: 4,
+                        fill: COLORS.teal,
+                        stroke: "#ffffff",
+                        strokeWidth: 2,
+                      }}
+                      connectNulls={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </ChartCard>
+            </div>
+          </section>
+
+          {/* ANALYSIS NOTES */}
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+            <div className="flex items-center gap-2">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-[#596BCB]/10 text-[#596BCB]">
+                <Activity size={17} />
+              </span>
+
+              <h2 className="font-bold">Understanding the Charts</h2>
+            </div>
+
+            <div className="mt-4 grid gap-4 text-sm leading-6 text-slate-500 dark:text-slate-400 sm:grid-cols-2">
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Revenue and Expenses
+                </p>
+                <p>
+                  Taller revenue bars than expense bars indicate that revenue
+                  exceeds expenses for that year.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Net Profit and Margin
+                </p>
+                <p>
+                  Net profit shows the amount earned after expenses. Profit
+                  margin shows profit as a percentage of revenue.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Financial Position
+                </p>
+                <p>
+                  Compare assets with liabilities and debt to understand the
+                  company's reported financial position.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Cash Flow and Growth
+                </p>
+                <p>
+                  Cash flow tracks operating cash generation. Growth above zero
+                  indicates an increase from the previous available year; below
+                  zero indicates a decrease.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-400 dark:border-slate-800 dark:text-slate-500">
+              All charts are calculated from saved financial records. Growth
+              compares with the previous available record and is unavailable
+              when the previous value is missing or zero. Different currencies
+              are not combined. These visualizations are descriptive analysis,
+              not an independent audit or verification of financial statements.
+            </div>
+          </section>
+
+          {/* QUICK LINKS */}
+
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href={`/dashboard/companies/${companyId}/financial-records`}
+              className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold transition hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              View Financial Records
+            </Link>
+
+            <Link
+              href={`/dashboard/companies/${companyId}/financial-ratios`}
+              className="rounded-xl bg-[#596BCB] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#4658B5]"
+            >
+              View Financial Ratios
+            </Link>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

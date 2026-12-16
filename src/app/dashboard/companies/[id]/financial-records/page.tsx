@@ -24,6 +24,8 @@ type FinancialRecord = {
   company_id: string;
   fiscal_year: number;
   currency: string;
+  amount_unit: string;
+  statement_scope: string;
   revenue: number | null;
   expenses: number | null;
   net_profit: number | null;
@@ -107,6 +109,8 @@ export default function FinancialRecordsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fiscalYear, setFiscalYear] = useState("2026");
   const [currency, setCurrency] = useState("INR");
+  const [amountUnit, setAmountUnit] = useState("rupees");
+  const [statementScope, setStatementScope] = useState("unknown");
   const [values, setValues] = useState<FormValues>({ ...emptyValues });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -160,7 +164,7 @@ export default function FinancialRecordsPage() {
       const { data: recordData, error: recordError } = await supabase
         .from("financial_records")
         .select(
-          "id, company_id, fiscal_year, currency, revenue, expenses, net_profit, total_assets, total_liabilities, current_assets, current_liabilities, total_debt, operating_cash_flow",
+          "id, company_id, fiscal_year, currency, amount_unit, statement_scope, revenue, expenses, net_profit, total_assets, total_liabilities, current_assets, current_liabilities, total_debt, operating_cash_flow",
         )
         .eq("company_id", companyId)
         .eq("user_id", user.id)
@@ -1031,6 +1035,86 @@ export default function FinancialRecordsPage() {
                   <option value="USD">USD — US Dollar</option>
                   <option value="EUR">EUR — Euro</option>
                   <option value="GBP">GBP — British Pound</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="amount-unit"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Amount Unit
+                </label>
+                <select
+                  id="amount-unit"
+                  value={amountUnit}
+                  onChange={(event) => setAmountUnit(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="rupees">Rupees</option>
+                  <option value="thousands">Thousands</option>
+                  <option value="lakhs">Lakhs</option>
+                  <option value="millions">Millions</option>
+                  <option value="crores">Crores</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="statement-scope"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Statement Scope
+                </label>
+                <select
+                  id="statement-scope"
+                  value={statementScope}
+                  onChange={(event) => setStatementScope(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="unknown">Unknown</option>
+                  <option value="consolidated">Consolidated</option>
+                  <option value="standalone">Standalone</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="amount-unit"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Amount Unit
+                </label>
+                <select
+                  id="amount-unit"
+                  value={amountUnit}
+                  onChange={(event) => setAmountUnit(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="rupees">Rupees</option>
+                  <option value="thousands">Thousands</option>
+                  <option value="lakhs">Lakhs</option>
+                  <option value="millions">Millions</option>
+                  <option value="crores">Crores</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="statement-scope"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Statement Scope
+                </label>
+                <select
+                  id="statement-scope"
+                  value={statementScope}
+                  onChange={(event) => setStatementScope(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="unknown">Unknown</option>
+                  <option value="consolidated">Consolidated</option>
+                  <option value="standalone">Standalone</option>
                 </select>
               </div>
             </div>
