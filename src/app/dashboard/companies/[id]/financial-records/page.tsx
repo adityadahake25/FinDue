@@ -75,6 +75,8 @@ type FormValues = Record<NumericField, string>;
 const importTargets = [
   { key: "fiscal_year", label: "Fiscal Year" },
   { key: "currency", label: "Currency" },
+  { key: "amount_unit", label: "Amount Unit" },
+  { key: "statement_scope", label: "Statement Scope" },
   ...fields.map((field) => ({
     key: field.key,
     label: field.label,
@@ -318,6 +320,14 @@ export default function FinancialRecordsPage() {
         const headerAliases: Record<string, string[]> = {
           fiscal_year: ["fiscalyear", "financialyear", "year", "fy"],
           currency: ["currency", "currencycode"],
+          amount_unit: [
+            "amountunit",
+            "unit",
+            "units",
+            "financialunit",
+            "reportingunit",
+          ],
+          statement_scope: ["statementscope", "scope", "reportingscope"],
           revenue: [
             "revenue",
             "totalrevenue",
@@ -383,6 +393,8 @@ export default function FinancialRecordsPage() {
     setValues({ ...emptyValues });
     setFiscalYear("2026");
     setCurrency("INR");
+    setAmountUnit("rupees");
+    setStatementScope("unknown");
     setEditingId(null);
     setFormOpen(false);
   }
@@ -393,6 +405,8 @@ export default function FinancialRecordsPage() {
     setEditingId(record.id);
     setFiscalYear(String(record.fiscal_year));
     setCurrency(record.currency || "INR");
+    setAmountUnit(record.amount_unit || "rupees");
+    setStatementScope(record.statement_scope || "unknown");
 
     const nextValues = { ...emptyValues };
     for (const field of fields) {
@@ -455,6 +469,8 @@ export default function FinancialRecordsPage() {
         ...numericValues,
         fiscal_year: year,
         currency,
+        amount_unit: amountUnit,
+        statement_scope: statementScope,
       };
 
       if (editingId) {
@@ -530,6 +546,19 @@ export default function FinancialRecordsPage() {
     const currencyHeader = spreadsheetMapping.currency;
     const supportedCurrencies = ["INR", "USD", "EUR", "GBP"];
 
+    const amountUnitHeader = spreadsheetMapping.amount_unit;
+    const statementScopeHeader = spreadsheetMapping.statement_scope;
+
+    const supportedAmountUnits = [
+      "rupees",
+      "thousands",
+      "lakhs",
+      "millions",
+      "crores",
+    ];
+
+    const supportedStatementScopes = ["consolidated", "standalone", "unknown"];
+
     const existingYears = new Set(records.map((record) => record.fiscal_year));
     const importedYears = new Set<number>();
 
@@ -575,6 +604,35 @@ export default function FinancialRecordsPage() {
       if (!supportedCurrencies.includes(rowCurrency)) {
         validationErrors.push(
           `Row ${rowNumber}: Unsupported currency "${rowCurrency}".`,
+        );
+        continue;
+      }
+      let rowAmountUnit = amountUnitHeader
+        ? String(row[amountUnitHeader] ?? "")
+            .trim()
+            .toLowerCase()
+        : "rupees";
+
+      if (!rowAmountUnit) rowAmountUnit = "rupees";
+
+      if (!supportedAmountUnits.includes(rowAmountUnit)) {
+        validationErrors.push(
+          `Row ${rowNumber}: Unsupported amount unit "${rowAmountUnit}".`,
+        );
+        continue;
+      }
+
+      let rowStatementScope = statementScopeHeader
+        ? String(row[statementScopeHeader] ?? "")
+            .trim()
+            .toLowerCase()
+        : "unknown";
+
+      if (!rowStatementScope) rowStatementScope = "unknown";
+
+      if (!supportedStatementScopes.includes(rowStatementScope)) {
+        validationErrors.push(
+          `Row ${rowNumber}: Unsupported statement scope "${rowStatementScope}".`,
         );
         continue;
       }
@@ -627,6 +685,8 @@ export default function FinancialRecordsPage() {
         ...numericValues,
         fiscal_year: year,
         currency: rowCurrency,
+        amount_unit: rowAmountUnit,
+        statement_scope: rowStatementScope,
       });
     }
 
@@ -758,14 +818,16 @@ export default function FinancialRecordsPage() {
     }
   }
 
-  const formatAmount = (amount: number | null, code: string) => {
+  const formatAmount = (amount: number | null, code: string, unit: string) => {
     if (amount == null) return "—";
 
-    return new Intl.NumberFormat("en-IN", {
+    const formattedAmount = new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency: code,
       maximumFractionDigits: 2,
     }).format(amount);
+
+    return unit === "rupees" ? formattedAmount : `${formattedAmount} ${unit}`;
   };
 
   return (
@@ -803,6 +865,8 @@ export default function FinancialRecordsPage() {
                 setEditingId(null);
                 setFiscalYear("2026");
                 setCurrency("INR");
+                setAmountUnit("rupees");
+                setStatementScope("unknown");
                 setValues({ ...emptyValues });
                 setFormOpen(true);
               }
@@ -1213,10 +1277,25 @@ export default function FinancialRecordsPage() {
                     <h3 className="font-semibold">
                       Fiscal Year {record.fiscal_year}
                     </h3>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {record.currency} · {record.amount_unit} ·{" "}
+                      {record.statement_scope === "unknown"
+                        ? "Scope unknown"
+                        : record.statement_scope}
+                    </p>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      Revenue: {formatAmount(record.revenue, record.currency)} ·
-                      Net Profit:{" "}
-                      {formatAmount(record.net_profit, record.currency)}
+                      Revenue:{" "}
+                      {formatAmount(
+                        record.revenue,
+                        record.currency,
+                        record.amount_unit,
+                      )}{" "}
+                      · Net Profit:{" "}
+                      {formatAmount(
+                        record.net_profit,
+                        record.currency,
+                        record.amount_unit,
+                      )}
                     </p>
                   </div>
 
@@ -1260,7 +1339,11 @@ export default function FinancialRecordsPage() {
                         {label}
                       </p>
                       <p className="mt-1 text-sm font-semibold">
-                        {formatAmount(amount as number | null, record.currency)}
+                        {formatAmount(
+                          amount as number | null,
+                          record.currency,
+                          record.amount_unit,
+                        )}
                       </p>
                     </div>
                   ))}

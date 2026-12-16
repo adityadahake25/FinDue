@@ -10,11 +10,16 @@ import {
   FileSpreadsheet,
   FileText,
   LoaderCircle,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+
+/* -------------------------------------------------------
+   TYPES
+------------------------------------------------------- */
 
 type Company = {
   id: string;
@@ -42,6 +47,50 @@ type ExtractionData = {
   createdAt: string;
 };
 
+type FinancialValue = {
+  value: number | null;
+  source_text: string | null;
+  page_number: number | null;
+  status: "reported" | "not_found" | "ambiguous";
+};
+
+type FinancialYear = {
+  fiscal_year: number;
+  currency: "INR" | "USD" | "EUR" | "GBP" | "unknown";
+  revenue: FinancialValue;
+  expenses: FinancialValue;
+  net_profit: FinancialValue;
+  total_assets: FinancialValue;
+  total_liabilities: FinancialValue;
+  current_assets: FinancialValue;
+  current_liabilities: FinancialValue;
+  total_debt: FinancialValue;
+  operating_cash_flow: FinancialValue;
+};
+
+type FinancialExtraction = {
+  document_type: string;
+  company_name: string | null;
+  reporting_period: string | null;
+  statement_scope: "consolidated" | "standalone" | "unknown";
+  accounting_framework: string;
+  amount_unit:
+    | "rupees"
+    | "thousands"
+    | "lakhs"
+    | "millions"
+    | "crores"
+    | "unknown";
+  extraction_notes: string[];
+  financial_years: FinancialYear[];
+};
+
+type AIReviewData = {
+  documentId: string;
+  fileName: string;
+  extraction: FinancialExtraction;
+};
+
 const BUCKET_NAME = "financial-documents";
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -51,6 +100,25 @@ const ALLOWED_TYPES = [
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.ms-excel",
 ];
+
+const FINANCIAL_METRICS: {
+  key: keyof Omit<FinancialYear, "fiscal_year" | "currency">;
+  label: string;
+}[] = [
+  { key: "revenue", label: "Revenue" },
+  { key: "expenses", label: "Expenses" },
+  { key: "net_profit", label: "Net Profit" },
+  { key: "total_assets", label: "Total Assets" },
+  { key: "total_liabilities", label: "Total Liabilities" },
+  { key: "current_assets", label: "Current Assets" },
+  { key: "current_liabilities", label: "Current Liabilities" },
+  { key: "total_debt", label: "Total Debt" },
+  { key: "operating_cash_flow", label: "Operating Cash Flow" },
+];
+
+/* -------------------------------------------------------
+   HELPERS
+------------------------------------------------------- */
 
 function formatFileSize(bytes: number | null) {
   if (bytes == null) return "Unknown size";
@@ -71,6 +139,18 @@ function getFileIcon(fileType: string) {
   return FileText;
 }
 
+function formatExtractedValue(value: number | null) {
+  if (value === null) return "Not available";
+
+  return value.toLocaleString("en-IN", {
+    maximumFractionDigits: 2,
+  });
+}
+
+/* -------------------------------------------------------
+   PAGE
+------------------------------------------------------- */
+
 export default function CompanyDocumentsPage() {
   const params = useParams<{ id: string }>();
   const companyId = params.id;
@@ -85,13 +165,21 @@ export default function CompanyDocumentsPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  // Existing PDF text viewer state.
   const [viewingDocument, setViewingDocument] = useState<ExtractionData | null>(
     null,
   );
-
   const [viewLoadingId, setViewLoadingId] = useState<string | null>(null);
   const [viewError, setViewError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
+
+  // AI extraction and review state.
+  const [aiExtractingId, setAiExtractingId] = useState<string | null>(null);
+  const [aiReview, setAiReview] = useState<AIReviewData | null>(null);
+
+  /* -------------------------------------------------------
+     LOAD COMPANY AND DOCUMENTS
+  ------------------------------------------------------- */
 
   const loadPageData = useCallback(async () => {
     setLoading(true);
@@ -145,6 +233,10 @@ export default function CompanyDocumentsPage() {
     void loadPageData();
   }, [loadPageData]);
 
+  /* -------------------------------------------------------
+     UPLOAD DOCUMENTS
+  ------------------------------------------------------- */
+
   async function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const files = Array.from(input.files ?? []);
@@ -181,11 +273,9 @@ export default function CompanyDocumentsPage() {
           );
         }
 
-        // Create a unique Storage path for this document.
         const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const storagePath = `${user.id}/${companyId}/${crypto.randomUUID()}-${safeFileName}`;
 
-        // 1. Upload the file to Supabase Storage.
         const { error: storageError } = await supabase.storage
           .from(BUCKET_NAME)
           .upload(storagePath, file, {
@@ -195,7 +285,6 @@ export default function CompanyDocumentsPage() {
 
         if (storageError) throw storageError;
 
-        // 2. Insert metadata and retrieve the new document ID.
         const { data: document, error: databaseError } = await supabase
           .from("documents")
           .insert({
@@ -211,7 +300,6 @@ export default function CompanyDocumentsPage() {
           .single();
 
         if (databaseError || !document) {
-          // Roll back Storage upload if metadata saving fails.
           await supabase.storage.from(BUCKET_NAME).remove([storagePath]);
 
           throw databaseError ?? new Error("Could not save document metadata.");
@@ -219,8 +307,6 @@ export default function CompanyDocumentsPage() {
 
         uploadedCount++;
 
-        // 3. Automatically process PDFs.
-        // CSV and Excel uploads remain unchanged.
         if (file.type === "application/pdf") {
           try {
             const response = await fetch("/api/documents/extract", {
@@ -250,7 +336,6 @@ export default function CompanyDocumentsPage() {
         }
       }
 
-      // 4. Refresh the documents list with updated statuses.
       await loadPageData();
 
       if (uploadedCount > 0) {
@@ -270,14 +355,16 @@ export default function CompanyDocumentsPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Document upload failed.");
-
-      // Refresh in case a file was uploaded before an error occurred.
       await loadPageData();
     } finally {
       setUploading(false);
       input.value = "";
     }
   }
+
+  /* -------------------------------------------------------
+     DELETE DOCUMENT
+  ------------------------------------------------------- */
 
   async function handleDelete(document: DocumentRecord) {
     const confirmed = window.confirm(
@@ -300,7 +387,6 @@ export default function CompanyDocumentsPage() {
         throw new Error("Please log in again before deleting documents.");
       }
 
-      // Verify ownership before deleting either resource.
       const { data: ownedDocument, error: lookupError } = await supabase
         .from("documents")
         .select("id, storage_path")
@@ -343,6 +429,10 @@ export default function CompanyDocumentsPage() {
     }
   }
 
+  /* -------------------------------------------------------
+     VIEW EXTRACTED PDF TEXT
+  ------------------------------------------------------- */
+
   async function handleViewText(document: DocumentRecord) {
     setViewError("");
     setCopyMessage("");
@@ -379,12 +469,67 @@ export default function CompanyDocumentsPage() {
 
     try {
       await navigator.clipboard.writeText(viewingDocument.extractedText);
-
       setCopyMessage("Text copied successfully!");
     } catch {
       setCopyMessage("Could not copy text. Please try again.");
     }
   }
+
+  /* -------------------------------------------------------
+     AI FINANCIAL EXTRACTION
+  ------------------------------------------------------- */
+
+  async function handleAIExtract(document: DocumentRecord) {
+    setMessage("");
+    setError("");
+    setAiReview(null);
+    setViewingDocument(null);
+    setAiExtractingId(document.id);
+
+    try {
+      const response = await fetch("/api/ai/extract-financials", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          documentId: document.id,
+        }),
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result?.success || !result?.extraction) {
+        throw new Error(
+          result?.error ??
+            result?.message ??
+            "AI financial extraction failed. Please try again.",
+        );
+      }
+
+      setAiReview({
+        documentId: document.id,
+        fileName: document.file_name,
+        extraction: result.extraction as FinancialExtraction,
+      });
+
+      setMessage(
+        "AI extraction completed. Review the extracted financial information before saving it.",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not extract financial information.",
+      );
+    } finally {
+      setAiExtractingId(null);
+    }
+  }
+
+  /* -------------------------------------------------------
+     LOADING AND ERROR STATES
+  ------------------------------------------------------- */
 
   if (loading) {
     return (
@@ -412,6 +557,10 @@ export default function CompanyDocumentsPage() {
   }
 
   if (!company) return null;
+
+  /* -------------------------------------------------------
+     PAGE UI
+  ------------------------------------------------------- */
 
   return (
     <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
@@ -461,7 +610,7 @@ export default function CompanyDocumentsPage() {
       {message && (
         <div
           role="status"
-          className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-300"
+          className="whitespace-pre-line rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-300"
         >
           {message}
         </div>
@@ -470,11 +619,24 @@ export default function CompanyDocumentsPage() {
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+          className="whitespace-pre-line rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
         >
           {error}
         </div>
       )}
+
+      {viewError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          {viewError}
+        </div>
+      )}
+
+      {/* ---------------------------------------------------
+          UPLOADED DOCUMENTS
+      --------------------------------------------------- */}
 
       <section className="overflow-hidden rounded-xl border bg-card">
         <div className="flex items-center justify-between border-b p-4">
@@ -485,6 +647,7 @@ export default function CompanyDocumentsPage() {
               {documents.length === 1 ? "document" : "documents"}
             </p>
           </div>
+
           <button
             onClick={() => void loadPageData()}
             className="rounded-lg border px-3 py-2 text-sm hover:bg-muted"
@@ -498,7 +661,9 @@ export default function CompanyDocumentsPage() {
             <div className="mb-4 rounded-full bg-muted p-4">
               <FileText className="h-8 w-8 text-muted-foreground" />
             </div>
+
             <h3 className="font-semibold">No documents yet</h3>
+
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
               Upload a financial statement, spreadsheet, or CSV file to get
               started.
@@ -508,6 +673,9 @@ export default function CompanyDocumentsPage() {
           <div className="divide-y">
             {documents.map((document) => {
               const Icon = getFileIcon(document.file_type);
+              const isProcessedPdf =
+                document.file_type === "application/pdf" &&
+                document.status === "processed";
 
               return (
                 <div
@@ -518,10 +686,12 @@ export default function CompanyDocumentsPage() {
                     <div className="rounded-lg bg-muted p-3">
                       <Icon className="h-5 w-5" />
                     </div>
+
                     <div className="min-w-0">
                       <p className="break-all font-medium">
                         {document.file_name}
                       </p>
+
                       <p className="mt-1 text-xs text-muted-foreground">
                         {formatFileSize(document.file_size)} ·{" "}
                         {new Date(document.uploaded_at).toLocaleDateString()} ·{" "}
@@ -531,11 +701,15 @@ export default function CompanyDocumentsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                    {document.file_type === "application/pdf" &&
-                      document.status === "processed" && (
+                    {isProcessedPdf && (
+                      <>
                         <button
+                          type="button"
                           onClick={() => void handleViewText(document)}
-                          disabled={viewLoadingId === document.id}
+                          disabled={
+                            viewLoadingId === document.id ||
+                            aiExtractingId === document.id
+                          }
                           className="inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
                         >
                           {viewLoadingId === document.id ? (
@@ -545,7 +719,27 @@ export default function CompanyDocumentsPage() {
                           )}
                           View Text
                         </button>
-                      )}
+
+                        <button
+                          type="button"
+                          onClick={() => void handleAIExtract(document)}
+                          disabled={
+                            aiExtractingId !== null ||
+                            viewLoadingId === document.id
+                          }
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#3a56b5] px-3 py-2 text-sm font-medium text-white hover:bg-[#2f4798] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {aiExtractingId === document.id ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-4 w-4" />
+                          )}
+                          {aiExtractingId === document.id
+                            ? "Analyzing..."
+                            : "AI Extract"}
+                        </button>
+                      </>
+                    )}
 
                     {[
                       "text/csv",
@@ -585,7 +779,11 @@ export default function CompanyDocumentsPage() {
           </div>
         )}
       </section>
-      {/* Extracted Document Text Viewer */}
+
+      {/* ---------------------------------------------------
+          EXTRACTED DOCUMENT TEXT VIEWER
+      --------------------------------------------------- */}
+
       {viewingDocument && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -598,7 +796,6 @@ export default function CompanyDocumentsPage() {
             className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border bg-card shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            {/* Modal Header */}
             <div className="flex items-start justify-between gap-4 border-b p-5">
               <div className="min-w-0">
                 <h2
@@ -633,14 +830,12 @@ export default function CompanyDocumentsPage() {
               </button>
             </div>
 
-            {/* Extracted Text */}
             <div className="min-h-0 flex-1 overflow-y-auto p-5">
               <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-foreground">
                 {viewingDocument.extractedText}
               </pre>
             </div>
 
-            {/* Modal Footer */}
             <div className="flex flex-col-reverse justify-between gap-3 border-t p-4 sm:flex-row sm:items-center">
               <div className="text-sm text-muted-foreground">{copyMessage}</div>
 
@@ -660,6 +855,260 @@ export default function CompanyDocumentsPage() {
                   Copy Text
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------
+          AI FINANCIAL EXTRACTION REVIEW
+      --------------------------------------------------- */}
+
+      {aiReview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-5"
+          onClick={() => setAiReview(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ai-review-title"
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border bg-card shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {/* Review header */}
+
+            <div className="flex items-start justify-between gap-4 border-b p-5 sm:p-6">
+              <div className="min-w-0">
+                <div className="mb-2 flex items-center gap-2 text-[#3a56b5] dark:text-blue-300">
+                  <Sparkles className="h-5 w-5" />
+                  <span className="text-xs font-bold uppercase tracking-wider">
+                    AI Financial Extraction
+                  </span>
+                </div>
+
+                <h2
+                  id="ai-review-title"
+                  className="text-xl font-bold tracking-tight"
+                >
+                  Review Extracted Financial Data
+                </h2>
+
+                <p className="mt-1 break-all text-sm text-muted-foreground">
+                  {aiReview.fileName}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setAiReview(null)}
+                className="shrink-0 rounded-lg p-2 hover:bg-muted"
+                aria-label="Close AI extraction review"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Review content */}
+
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
+                <p className="font-semibold">Please verify these results</p>
+                <p className="mt-1 leading-6">
+                  AI-extracted information may contain errors. Check the
+                  reported values against the original PDF before approving
+                  them. Nothing has been saved to Financial Records yet.
+                </p>
+              </div>
+
+              {/* Document metadata */}
+
+              <section>
+                <h3 className="mb-3 font-semibold">Document Information</h3>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      Detected Company
+                    </p>
+                    <p className="mt-1 break-words font-semibold">
+                      {aiReview.extraction.company_name || "Not identified"}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      Reporting Period
+                    </p>
+                    <p className="mt-1 font-semibold">
+                      {aiReview.extraction.reporting_period || "Not identified"}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      Document Type
+                    </p>
+                    <p className="mt-1 font-semibold">
+                      {aiReview.extraction.document_type.replaceAll("_", " ")}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      Statement Scope
+                    </p>
+                    <p className="mt-1 font-semibold capitalize">
+                      {aiReview.extraction.statement_scope}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">Amount Unit</p>
+                    <p className="mt-1 font-semibold capitalize">
+                      {aiReview.extraction.amount_unit}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border p-4">
+                    <p className="text-xs text-muted-foreground">
+                      Accounting Framework
+                    </p>
+                    <p className="mt-1 font-semibold">
+                      {aiReview.extraction.accounting_framework.replaceAll(
+                        "_",
+                        " ",
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Financial year results */}
+
+              <section>
+                <div className="mb-3">
+                  <h3 className="font-semibold">Extracted Financial Figures</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Review each fiscal year and its source evidence.
+                  </p>
+                </div>
+
+                {aiReview.extraction.financial_years.length === 0 ? (
+                  <div className="rounded-xl border p-5 text-sm text-muted-foreground">
+                    No financial years were identified in this document.
+                  </div>
+                ) : (
+                  <div className="space-y-5">
+                    {aiReview.extraction.financial_years.map((year) => (
+                      <div
+                        key={year.fiscal_year}
+                        className="overflow-hidden rounded-xl border"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 p-4">
+                          <div>
+                            <h4 className="font-bold">
+                              Fiscal Year {year.fiscal_year}
+                            </h4>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Currency: {year.currency}
+                            </p>
+                          </div>
+
+                          <span className="rounded-lg bg-background px-3 py-1.5 text-xs font-semibold capitalize">
+                            {aiReview.extraction.statement_scope} ·{" "}
+                            {aiReview.extraction.amount_unit}
+                          </span>
+                        </div>
+
+                        <div className="divide-y">
+                          {FINANCIAL_METRICS.map((metric) => {
+                            const financialValue = year[metric.key];
+
+                            return (
+                              <div
+                                key={metric.key}
+                                className="grid gap-2 p-4 sm:grid-cols-[1fr_1fr] sm:items-start"
+                              >
+                                <div>
+                                  <p className="text-sm font-medium">
+                                    {metric.label}
+                                  </p>
+
+                                  <p className="mt-1 text-lg font-semibold">
+                                    {formatExtractedValue(financialValue.value)}
+                                  </p>
+
+                                  <span
+                                    className={`mt-2 inline-flex rounded-md px-2 py-1 text-[11px] font-semibold ${
+                                      financialValue.status === "reported"
+                                        ? "bg-green-500/10 text-green-700 dark:text-green-300"
+                                        : financialValue.status === "ambiguous"
+                                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                          : "bg-slate-500/10 text-slate-600 dark:text-slate-300"
+                                    }`}
+                                  >
+                                    {financialValue.status.replaceAll("_", " ")}
+                                  </span>
+                                </div>
+
+                                <div className="min-w-0 rounded-lg bg-muted/40 p-3">
+                                  <p className="text-xs font-semibold text-muted-foreground">
+                                    Source Evidence
+                                  </p>
+
+                                  <p className="mt-1 break-words text-sm leading-6">
+                                    {financialValue.source_text ||
+                                      "No source text available."}
+                                  </p>
+
+                                  <p className="mt-2 text-xs text-muted-foreground">
+                                    PDF Page:{" "}
+                                    {financialValue.page_number ??
+                                      "Not available"}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Extraction notes */}
+
+              <section>
+                <h3 className="mb-3 font-semibold">AI Extraction Notes</h3>
+
+                {aiReview.extraction.extraction_notes.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No additional extraction notes.
+                  </p>
+                ) : (
+                  <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
+                    {aiReview.extraction.extraction_notes.map((note, index) => (
+                      <li key={index}>{note}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Review footer */}
+
+            <div className="flex flex-col-reverse justify-between gap-3 border-t p-4 sm:flex-row sm:items-center sm:p-5">
+              <p className="text-xs leading-5 text-muted-foreground">
+                Review only · No financial records have been created.
+              </p>
+
+              <button
+                onClick={() => setAiReview(null)}
+                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              >
+                Close Review
+              </button>
             </div>
           </div>
         </div>

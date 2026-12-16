@@ -71,6 +71,8 @@ type FinancialRecord = {
   id: string;
   fiscal_year: number;
   currency: string;
+  amount_unit: string;
+  statement_scope: string;
   revenue: number | null;
   expenses: number | null;
   net_profit: number | null;
@@ -101,29 +103,39 @@ function toNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function formatAmount(value: number | null, currency: string): string {
+function formatAmount(
+  value: number | null,
+  currency: string,
+  unit: string,
+): string {
   if (value === null) return "Unavailable";
 
+  let formattedAmount: string;
+
   try {
-    return new Intl.NumberFormat("en-IN", {
+    formattedAmount = new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency,
       maximumFractionDigits: 0,
     }).format(value);
   } catch {
-    return `${currency} ${value.toLocaleString("en-IN", {
+    formattedAmount = `${currency} ${value.toLocaleString("en-IN", {
       maximumFractionDigits: 0,
     })}`;
   }
+
+  return unit === "rupees" ? formattedAmount : `${formattedAmount} ${unit}`;
 }
 
-function formatCompact(value: number, currency: string): string {
+function formatCompact(value: number, currency: string, unit: string): string {
   const compact = new Intl.NumberFormat("en-IN", {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(value);
 
-  return `${currency} ${compact}`;
+  return unit === "rupees"
+    ? `${currency} ${compact}`
+    : `${currency} ${compact} ${unit}`;
 }
 
 function calculateGrowth(
@@ -285,7 +297,7 @@ export default function FinancialAnalysisPage() {
       const { data: recordsData, error: recordsError } = await supabase
         .from("financial_records")
         .select(
-          "id, fiscal_year, currency, revenue, expenses, net_profit, total_assets, total_liabilities, total_debt, operating_cash_flow",
+          "id, fiscal_year, currency, amount_unit, statement_scope, revenue, expenses, net_profit, total_assets, total_liabilities, total_debt, operating_cash_flow",
         )
         .eq("company_id", companyId)
         .eq("user_id", user.id)
@@ -298,6 +310,8 @@ export default function FinancialAnalysisPage() {
           id: record.id,
           fiscal_year: Number(record.fiscal_year),
           currency: record.currency || "INR",
+          amount_unit: record.amount_unit || "rupees",
+          statement_scope: record.statement_scope || "unknown",
           revenue: toNumber(record.revenue),
           expenses: toNumber(record.expenses),
           net_profit: toNumber(record.net_profit),
@@ -328,18 +342,24 @@ export default function FinancialAnalysisPage() {
   ------------------------------------------------------- */
 
   const latestRecord = records[0] ?? null;
-  const selectedCurrency = latestRecord?.currency || "INR";
 
-  // Different currencies must never be combined in the charts.
-  const currencyRecords = records.filter(
-    (record) => record.currency === selectedCurrency,
+  const selectedCurrency = latestRecord?.currency || "INR";
+  const selectedAmountUnit = latestRecord?.amount_unit || "rupees";
+  const selectedStatementScope = latestRecord?.statement_scope || "unknown";
+
+  // Only compare records with matching currency, amount unit, and scope.
+  const compatibleRecords = records.filter(
+    (record) =>
+      record.currency === selectedCurrency &&
+      record.amount_unit === selectedAmountUnit &&
+      record.statement_scope === selectedStatementScope,
   );
 
-  const chartRecords = [...currencyRecords].sort(
+  const chartRecords = [...compatibleRecords].sort(
     (a, b) => a.fiscal_year - b.fiscal_year,
   );
 
-  const excludedRecords = records.length - currencyRecords.length;
+  const excludedRecords = records.length - compatibleRecords.length;
 
   const revenueChartData = chartRecords.map((record) => ({
     year: String(record.fiscal_year),
@@ -495,8 +515,9 @@ export default function FinancialAnalysisPage() {
                 </p>
 
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  Historical performance is displayed chronologically using
-                  {` ${selectedCurrency} `}records.
+                  Historical performance is displayed chronologically using{" "}
+                  {selectedCurrency} · {selectedAmountUnit} ·{" "}
+                  {selectedStatementScope} records.
                 </p>
               </div>
 
@@ -514,8 +535,9 @@ export default function FinancialAnalysisPage() {
               role="status"
               className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
             >
-              {excludedRecords} record(s) with a different currency have been
-              excluded from the charts to avoid combining different currencies.
+              {excludedRecords} record(s) with a different currency, amount
+              unit, or statement scope have been excluded from the charts to
+              keep the comparisons consistent.
             </div>
           )}
 
@@ -536,7 +558,11 @@ export default function FinancialAnalysisPage() {
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <SummaryCard
                 title="Total Revenue"
-                value={formatAmount(latestRecord.revenue, selectedCurrency)}
+                value={formatAmount(
+                  latestRecord.revenue,
+                  selectedCurrency,
+                  selectedAmountUnit,
+                )}
                 description="Total income generated during this fiscal year."
                 icon={TrendingUp}
                 accent={COLORS.primary}
@@ -544,7 +570,11 @@ export default function FinancialAnalysisPage() {
 
               <SummaryCard
                 title="Total Expenses"
-                value={formatAmount(latestRecord.expenses, selectedCurrency)}
+                value={formatAmount(
+                  latestRecord.expenses,
+                  selectedCurrency,
+                  selectedAmountUnit,
+                )}
                 description="Total expenses reported during this fiscal year."
                 icon={Wallet}
                 accent={COLORS.amber}
@@ -552,7 +582,11 @@ export default function FinancialAnalysisPage() {
 
               <SummaryCard
                 title="Net Profit"
-                value={formatAmount(latestRecord.net_profit, selectedCurrency)}
+                value={formatAmount(
+                  latestRecord.net_profit,
+                  selectedCurrency,
+                  selectedAmountUnit,
+                )}
                 description={`Profit margin: ${formatPercentage(latestMargin)}`}
                 icon={Activity}
                 accent={COLORS.teal}
@@ -563,6 +597,7 @@ export default function FinancialAnalysisPage() {
                 value={formatAmount(
                   latestRecord.total_assets,
                   selectedCurrency,
+                  selectedAmountUnit,
                 )}
                 description="Total assets reported for this fiscal year."
                 icon={BriefcaseBusiness}
@@ -620,7 +655,11 @@ export default function FinancialAnalysisPage() {
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(value) =>
-                        formatCompact(Number(value), selectedCurrency)
+                        formatCompact(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                       width={78}
                     />
@@ -633,7 +672,11 @@ export default function FinancialAnalysisPage() {
                         marginBottom: 6,
                       }}
                       formatter={(value) =>
-                        formatAmount(Number(value), selectedCurrency)
+                        formatAmount(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                       cursor={{ fill: "#596BCB", opacity: 0.06 }}
                     />
@@ -716,7 +759,11 @@ export default function FinancialAnalysisPage() {
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(value) =>
-                        formatCompact(Number(value), selectedCurrency)
+                        formatCompact(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                       width={78}
                     />
@@ -729,7 +776,11 @@ export default function FinancialAnalysisPage() {
                         marginBottom: 6,
                       }}
                       formatter={(value) =>
-                        formatAmount(Number(value), selectedCurrency)
+                        formatAmount(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                     />
 
@@ -855,7 +906,11 @@ export default function FinancialAnalysisPage() {
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(value) =>
-                        formatCompact(Number(value), selectedCurrency)
+                        formatCompact(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                       width={78}
                     />
@@ -868,7 +923,11 @@ export default function FinancialAnalysisPage() {
                         marginBottom: 6,
                       }}
                       formatter={(value) =>
-                        formatAmount(Number(value), selectedCurrency)
+                        formatAmount(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                     />
 
@@ -958,7 +1017,11 @@ export default function FinancialAnalysisPage() {
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(value) =>
-                        formatCompact(Number(value), selectedCurrency)
+                        formatCompact(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                       width={78}
                     />
@@ -971,7 +1034,11 @@ export default function FinancialAnalysisPage() {
                         marginBottom: 6,
                       }}
                       formatter={(value) =>
-                        formatAmount(Number(value), selectedCurrency)
+                        formatAmount(
+                          Number(value),
+                          selectedCurrency,
+                          selectedAmountUnit,
+                        )
                       }
                     />
 
@@ -1155,9 +1222,10 @@ export default function FinancialAnalysisPage() {
             <div className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-400 dark:border-slate-800 dark:text-slate-500">
               All charts are calculated from saved financial records. Growth
               compares with the previous available record and is unavailable
-              when the previous value is missing or zero. Different currencies
-              are not combined. These visualizations are descriptive analysis,
-              not an independent audit or verification of financial statements.
+              when the previous value is missing or zero. Different currencies,
+              amount units, and statement scopes are not combined. These
+              visualizations are descriptive analysis, not an independent audit
+              or verification of financial statements.
             </div>
           </section>
 
