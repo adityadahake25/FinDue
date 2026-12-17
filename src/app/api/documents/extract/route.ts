@@ -267,7 +267,8 @@ export async function POST(request: Request) {
       const { error: statusError } = await supabase
         .from("documents")
         .update({ status: "failed" })
-        .eq("id", ownedDocumentId);
+        .eq("id", ownedDocumentId)
+        .eq("user_id", (await supabase.auth.getUser()).data.user?.id);
 
       if (statusError) {
         console.error("Could not update document status:", statusError);

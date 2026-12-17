@@ -9,6 +9,7 @@ import {
   BarChart3,
   BriefcaseBusiness,
   LoaderCircle,
+  Sparkles,
   TrendingUp,
   Wallet,
 } from "lucide-react";
@@ -88,6 +89,49 @@ type Company = {
 };
 
 type ChartRecord = FinancialRecord;
+
+type AIKeyFinding = {
+  category: "strength" | "watch" | "neutral";
+  title: string;
+  explanation: string;
+  fiscal_years: number[];
+  metrics: string[];
+};
+
+type AIAreaToInvestigate = {
+  title: string;
+  explanation: string;
+  fiscal_years: number[];
+  metrics: string[];
+};
+
+type AIAnalysis = {
+  executive_summary: string;
+  key_findings: AIKeyFinding[];
+  areas_to_investigate: AIAreaToInvestigate[];
+  limitations: string[];
+};
+
+type AIAnalysisResponse = {
+  success: boolean;
+  message: string;
+  company: {
+    id: string;
+    name: string;
+  };
+  reportingBasis: {
+    currency: string;
+    amount_unit: string;
+    statement_scope: string;
+  };
+  metadata: {
+    recordsAnalyzed: number;
+    excludedIncompatibleRecords: number;
+    fiscalYears: number[];
+    generatedAt: string;
+  };
+  analysis: AIAnalysis;
+};
 
 /* -------------------------------------------------------
    HELPERS
@@ -260,6 +304,9 @@ export default function FinancialAnalysisPage() {
   const [records, setRecords] = useState<ChartRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResponse | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -328,6 +375,56 @@ export default function FinancialAnalysisPage() {
       setError("Unable to load financial analysis. Please try again.");
     } finally {
       setLoading(false);
+    }
+  }, [companyId]);
+
+  const generateAIAnalysis = useCallback(async () => {
+    setAiLoading(true);
+    setAiError("");
+    setAiAnalysis(null);
+
+    try {
+      const response = await fetch("/api/ai/analyze-financials", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ companyId }),
+      });
+
+      const result: unknown = await response.json();
+
+      if (!response.ok) {
+        const message =
+          typeof result === "object" &&
+          result !== null &&
+          "message" in result &&
+          typeof result.message === "string"
+            ? result.message
+            : "Failed to generate AI financial analysis.";
+
+        throw new Error(message);
+      }
+
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("success" in result) ||
+        result.success !== true ||
+        !("analysis" in result)
+      ) {
+        throw new Error("Invalid response received from the AI analysis API.");
+      }
+
+      setAiAnalysis(result as AIAnalysisResponse);
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while generating AI analysis.",
+      );
+    } finally {
+      setAiLoading(false);
     }
   }, [companyId]);
 
@@ -540,6 +637,275 @@ export default function FinancialAnalysisPage() {
               keep the comparisons consistent.
             </div>
           )}
+
+          {/* AI FINANCIAL INSIGHTS */}
+
+          <section className="overflow-hidden rounded-2xl border border-[#596BCB]/20 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5 dark:border-slate-800 sm:p-6">
+              <div className="flex items-center gap-3">
+                <span className="flex size-11 items-center justify-center rounded-xl bg-[#596BCB]/10 text-[#596BCB] dark:text-[#A8B3F4]">
+                  <Sparkles size={21} />
+                </span>
+
+                <div>
+                  <h2 className="font-bold tracking-tight text-slate-900 dark:text-white">
+                    AI Financial Analyst
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    AI-powered insights based on your saved financial records.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={generateAIAnalysis}
+                disabled={aiLoading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#596BCB] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#4658B5] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {aiLoading ? (
+                  <LoaderCircle size={16} className="animate-spin" />
+                ) : (
+                  <Sparkles size={16} />
+                )}
+
+                {aiLoading
+                  ? "Analyzing..."
+                  : aiAnalysis
+                    ? "Regenerate Analysis"
+                    : "Generate AI Insights"}
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6">
+              {!aiAnalysis && !aiLoading && !aiError && (
+                <div className="py-5 text-center">
+                  <Sparkles size={30} className="mx-auto text-[#596BCB]/60" />
+
+                  <p className="mt-3 font-semibold text-slate-800 dark:text-slate-200">
+                    Discover insights from your financial data
+                  </p>
+
+                  <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-500 dark:text-slate-400">
+                    Generate an AI-powered financial overview, identify key
+                    strengths, and discover areas that may require further
+                    investigation.
+                  </p>
+                </div>
+              )}
+
+              {aiLoading && (
+                <div className="flex flex-col items-center justify-center gap-3 py-8">
+                  <LoaderCircle
+                    size={30}
+                    className="animate-spin text-[#596BCB]"
+                  />
+
+                  <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                    Analyzing financial records with AI...
+                  </p>
+
+                  <p className="text-xs text-slate-400">
+                    This may take a few moments.
+                  </p>
+                </div>
+              )}
+
+              {aiError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                >
+                  {aiError}
+                </div>
+              )}
+
+              {aiAnalysis && (
+                <div className="space-y-6">
+                  {/* EXECUTIVE SUMMARY */}
+
+                  <div className="rounded-xl border border-[#596BCB]/20 bg-[#596BCB]/5 p-4 dark:bg-[#596BCB]/10">
+                    <div className="flex items-center gap-2">
+                      <Sparkles
+                        size={17}
+                        className="text-[#596BCB] dark:text-[#A8B3F4]"
+                      />
+                      <h3 className="font-bold text-slate-900 dark:text-white">
+                        Executive Summary
+                      </h3>
+                    </div>
+
+                    <p className="mt-3 text-sm leading-7 text-slate-700 dark:text-slate-300">
+                      {aiAnalysis.analysis.executive_summary}
+                    </p>
+                  </div>
+
+                  {/* KEY FINDINGS */}
+
+                  <div>
+                    <h3 className="font-bold text-slate-900 dark:text-white">
+                      Key Financial Findings
+                    </h3>
+
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Observations identified from the available financial
+                      records.
+                    </p>
+
+                    <div className="mt-4 grid gap-3 md:grid-cols-2">
+                      {aiAnalysis.analysis.key_findings.map(
+                        (finding, index) => {
+                          const categoryStyle = {
+                            strength:
+                              "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300",
+                            watch:
+                              "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300",
+                            neutral:
+                              "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300",
+                          }[finding.category];
+
+                          return (
+                            <div
+                              key={`${finding.title}-${index}`}
+                              className="rounded-xl border border-slate-200 p-4 dark:border-slate-800"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                  {finding.title}
+                                </h4>
+
+                                <span
+                                  className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${categoryStyle}`}
+                                >
+                                  {finding.category}
+                                </span>
+                              </div>
+
+                              <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-400">
+                                {finding.explanation}
+                              </p>
+
+                              {finding.fiscal_years.length > 0 && (
+                                <p className="mt-3 text-xs text-slate-400">
+                                  Fiscal years:{" "}
+                                  {finding.fiscal_years.join(", ")}
+                                </p>
+                              )}
+
+                              {finding.metrics.length > 0 && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  Metrics:{" "}
+                                  {finding.metrics
+                                    .join(", ")
+                                    .replaceAll("_", " ")}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        },
+                      )}
+                    </div>
+                  </div>
+
+                  {/* AREAS TO INVESTIGATE */}
+
+                  {aiAnalysis.analysis.areas_to_investigate.length > 0 && (
+                    <div>
+                      <h3 className="font-bold text-slate-900 dark:text-white">
+                        Areas to Investigate
+                      </h3>
+
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        Items that may benefit from additional review.
+                      </p>
+
+                      <div className="mt-4 space-y-3">
+                        {aiAnalysis.analysis.areas_to_investigate.map(
+                          (area, index) => (
+                            <div
+                              key={`${area.title}-${index}`}
+                              className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20"
+                            >
+                              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                {area.title}
+                              </h4>
+
+                              <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-400">
+                                {area.explanation}
+                              </p>
+
+                              {area.fiscal_years.length > 0 && (
+                                <p className="mt-3 text-xs text-slate-400">
+                                  Fiscal years: {area.fiscal_years.join(", ")}
+                                </p>
+                              )}
+
+                              {area.metrics.length > 0 && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  Metrics:{" "}
+                                  {area.metrics.join(", ").replaceAll("_", " ")}
+                                </p>
+                              )}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* LIMITATIONS */}
+
+                  {aiAnalysis.analysis.limitations.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Analysis Limitations
+                      </h3>
+
+                      <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                        {aiAnalysis.analysis.limitations.map(
+                          (limitation, index) => (
+                            <li key={index}>{limitation}</li>
+                          ),
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* REPORTING METADATA */}
+
+                  <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-400 dark:border-slate-800">
+                    <span>
+                      Records analyzed: {aiAnalysis.metadata.recordsAnalyzed}
+                    </span>
+
+                    <span>
+                      Reporting basis: {aiAnalysis.reportingBasis.currency} ·{" "}
+                      {aiAnalysis.reportingBasis.amount_unit} ·{" "}
+                      {aiAnalysis.reportingBasis.statement_scope}
+                    </span>
+
+                    <span>
+                      Fiscal years: {aiAnalysis.metadata.fiscalYears.join(", ")}
+                    </span>
+
+                    <span>
+                      Generated:{" "}
+                      {new Date(aiAnalysis.metadata.generatedAt).toLocaleString(
+                        "en-IN",
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-400 dark:border-slate-800">
+                AI-generated analysis is based on available saved financial
+                records. Findings should be independently reviewed and are not
+                an audit, verification of financial statements, or investment
+                recommendation.
+              </p>
+            </div>
+          </section>
 
           {/* SUMMARY CARDS */}
 

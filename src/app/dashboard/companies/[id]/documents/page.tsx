@@ -162,6 +162,7 @@ export default function CompanyDocumentsPage() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -176,6 +177,22 @@ export default function CompanyDocumentsPage() {
   // AI extraction and review state.
   const [aiExtractingId, setAiExtractingId] = useState<string | null>(null);
   const [aiReview, setAiReview] = useState<AIReviewData | null>(null);
+
+  // AI-approved financial record saving state.
+  const [selectedAIYears, setSelectedAIYears] = useState<number[]>([]);
+  const [aiYearSettings, setAIYearSettings] = useState<
+    Record<
+      number,
+      {
+        currency: string;
+        amount_unit: string;
+        statement_scope: string;
+      }
+    >
+  >({});
+  const [savingAIRecords, setSavingAIRecords] = useState(false);
+  const [aiSaveError, setAiSaveError] = useState("");
+  const [aiSaveSuccess, setAiSaveSuccess] = useState("");
 
   /* -------------------------------------------------------
      LOAD COMPANY AND DOCUMENTS
@@ -430,6 +447,46 @@ export default function CompanyDocumentsPage() {
   }
 
   /* -------------------------------------------------------
+     RETRY PDF EXTRACTION
+  ------------------------------------------------------- */
+
+  async function handleRetryExtraction(document: DocumentRecord) {
+    setMessage("");
+    setError("");
+    setRetryingId(document.id);
+
+    try {
+      const response = await fetch("/api/documents/extract", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          documentId: document.id,
+        }),
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.error ?? "PDF extraction failed. Please try again.",
+        );
+      }
+
+      setMessage(`PDF text extraction completed for "${document.file_name}".`);
+      await loadPageData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not retry PDF extraction.",
+      );
+      await loadPageData();
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
+  /* -------------------------------------------------------
      VIEW EXTRACTED PDF TEXT
   ------------------------------------------------------- */
 
@@ -507,11 +564,35 @@ export default function CompanyDocumentsPage() {
         );
       }
 
+      const extraction = result.extraction as FinancialExtraction;
+
       setAiReview({
         documentId: document.id,
         fileName: document.file_name,
-        extraction: result.extraction as FinancialExtraction,
+        extraction,
       });
+
+      // Select the extracted fiscal years for review.
+      setSelectedAIYears(
+        extraction.financial_years.map((year) => year.fiscal_year),
+      );
+
+      // Initialize editable metadata for each fiscal year.
+      setAIYearSettings(
+        Object.fromEntries(
+          extraction.financial_years.map((year) => [
+            year.fiscal_year,
+            {
+              currency: year.currency,
+              amount_unit: extraction.amount_unit,
+              statement_scope: extraction.statement_scope,
+            },
+          ]),
+        ),
+      );
+
+      setAiSaveError("");
+      setAiSaveSuccess("");
 
       setMessage(
         "AI extraction completed. Review the extracted financial information before saving it.",
@@ -524,6 +605,113 @@ export default function CompanyDocumentsPage() {
       );
     } finally {
       setAiExtractingId(null);
+    }
+  }
+
+  /* -------------------------------------------------------
+     SAVE AI-APPROVED FINANCIAL RECORDS
+  ------------------------------------------------------- */
+
+  async function handleSaveAIRecords() {
+    if (!aiReview) return;
+
+    setAiSaveError("");
+    setAiSaveSuccess("");
+
+    if (selectedAIYears.length === 0) {
+      setAiSaveError("Please select at least one fiscal year to save.");
+      return;
+    }
+
+    const selectedYears = aiReview.extraction.financial_years.filter((year) =>
+      selectedAIYears.includes(year.fiscal_year),
+    );
+
+    const records = [];
+
+    for (const year of selectedYears) {
+      const settings = aiYearSettings[year.fiscal_year];
+
+      if (!settings) {
+        setAiSaveError(`Settings are missing for FY${year.fiscal_year}.`);
+        return;
+      }
+
+      if (!["INR", "USD", "EUR", "GBP"].includes(settings.currency)) {
+        setAiSaveError(
+          `Please select a valid currency for FY${year.fiscal_year}.`,
+        );
+        return;
+      }
+
+      if (
+        !["rupees", "thousands", "lakhs", "millions", "crores"].includes(
+          settings.amount_unit,
+        )
+      ) {
+        setAiSaveError(
+          `Please select a valid amount unit for FY${year.fiscal_year}.`,
+        );
+        return;
+      }
+
+      records.push({
+        fiscal_year: year.fiscal_year,
+        currency: settings.currency,
+        amount_unit: settings.amount_unit,
+        statement_scope: settings.statement_scope,
+        revenue: year.revenue.value,
+        expenses: year.expenses.value,
+        net_profit: year.net_profit.value,
+        total_assets: year.total_assets.value,
+        total_liabilities: year.total_liabilities.value,
+        current_assets: year.current_assets.value,
+        current_liabilities: year.current_liabilities.value,
+        total_debt: year.total_debt.value,
+        operating_cash_flow: year.operating_cash_flow.value,
+      });
+    }
+
+    setSavingAIRecords(true);
+
+    try {
+      const response = await fetch("/api/ai/save-financials", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          documentId: aiReview.documentId,
+          records,
+        }),
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.error ?? "Could not save the approved financial records.",
+        );
+      }
+
+      setAiSaveSuccess(
+        result.message ?? "Financial records saved successfully.",
+      );
+
+      // Remove the saved years from the selection.
+      setSelectedAIYears((current) =>
+        current.filter(
+          (year) => !selectedYears.some((saved) => saved.fiscal_year === year),
+        ),
+      );
+    } catch (err) {
+      setAiSaveError(
+        err instanceof Error
+          ? err.message
+          : "Could not save the approved financial records.",
+      );
+    } finally {
+      setSavingAIRecords(false);
     }
   }
 
@@ -701,6 +889,24 @@ export default function CompanyDocumentsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    {document.file_type === "application/pdf" &&
+                      document.status === "failed" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryExtraction(document)}
+                          disabled={retryingId !== null || deletingId !== null}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/40 px-3 py-2 text-sm font-medium text-amber-700 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-300"
+                        >
+                          {retryingId === document.id ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <LoaderCircle className="h-4 w-4" />
+                          )}
+                          {retryingId === document.id
+                            ? "Retrying..."
+                            : "Retry Extraction"}
+                        </button>
+                      )}
                     {isProcessedPdf && (
                       <>
                         <button
@@ -1004,20 +1210,134 @@ export default function CompanyDocumentsPage() {
                         key={year.fiscal_year}
                         className="overflow-hidden rounded-xl border"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 p-4">
-                          <div>
-                            <h4 className="font-bold">
-                              Fiscal Year {year.fiscal_year}
-                            </h4>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              Currency: {year.currency}
-                            </p>
+                        <div className="space-y-4 border-b bg-muted/40 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedAIYears.includes(
+                                  year.fiscal_year,
+                                )}
+                                onChange={(event) => {
+                                  setSelectedAIYears((current) =>
+                                    event.target.checked
+                                      ? [...current, year.fiscal_year]
+                                      : current.filter(
+                                          (item) => item !== year.fiscal_year,
+                                        ),
+                                  );
+                                  setAiSaveError("");
+                                  setAiSaveSuccess("");
+                                }}
+                                className="h-4 w-4 accent-[#3a56b5]"
+                                aria-label={`Select FY${year.fiscal_year} for saving`}
+                              />
+
+                              <div>
+                                <h4 className="font-bold">
+                                  Fiscal Year {year.fiscal_year}
+                                </h4>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  Select this year to approve its financial
+                                  figures.
+                                </p>
+                              </div>
+                            </div>
+
+                            <span className="rounded-lg bg-background px-3 py-1.5 text-xs font-semibold">
+                              {selectedAIYears.includes(year.fiscal_year)
+                                ? "Selected for saving"
+                                : "Not selected"}
+                            </span>
                           </div>
 
-                          <span className="rounded-lg bg-background px-3 py-1.5 text-xs font-semibold capitalize">
-                            {aiReview.extraction.statement_scope} ·{" "}
-                            {aiReview.extraction.amount_unit}
-                          </span>
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <label className="space-y-1.5 text-sm">
+                              <span className="font-medium">Currency</span>
+                              <select
+                                value={
+                                  aiYearSettings[year.fiscal_year]?.currency ??
+                                  year.currency
+                                }
+                                onChange={(event) => {
+                                  setAIYearSettings((current) => ({
+                                    ...current,
+                                    [year.fiscal_year]: {
+                                      ...current[year.fiscal_year],
+                                      currency: event.target.value,
+                                    },
+                                  }));
+                                  setAiSaveError("");
+                                }}
+                                className="w-full rounded-lg border bg-background px-3 py-2"
+                              >
+                                <option value="unknown">Select currency</option>
+                                <option value="INR">INR</option>
+                                <option value="USD">USD</option>
+                                <option value="EUR">EUR</option>
+                                <option value="GBP">GBP</option>
+                              </select>
+                            </label>
+
+                            <label className="space-y-1.5 text-sm">
+                              <span className="font-medium">Amount Unit</span>
+                              <select
+                                value={
+                                  aiYearSettings[year.fiscal_year]
+                                    ?.amount_unit ??
+                                  aiReview.extraction.amount_unit
+                                }
+                                onChange={(event) => {
+                                  setAIYearSettings((current) => ({
+                                    ...current,
+                                    [year.fiscal_year]: {
+                                      ...current[year.fiscal_year],
+                                      amount_unit: event.target.value,
+                                    },
+                                  }));
+                                  setAiSaveError("");
+                                }}
+                                className="w-full rounded-lg border bg-background px-3 py-2"
+                              >
+                                <option value="unknown">Select unit</option>
+                                <option value="rupees">Rupees</option>
+                                <option value="thousands">Thousands</option>
+                                <option value="lakhs">Lakhs</option>
+                                <option value="millions">Millions</option>
+                                <option value="crores">Crores</option>
+                              </select>
+                            </label>
+
+                            <label className="space-y-1.5 text-sm">
+                              <span className="font-medium">
+                                Statement Scope
+                              </span>
+                              <select
+                                value={
+                                  aiYearSettings[year.fiscal_year]
+                                    ?.statement_scope ??
+                                  aiReview.extraction.statement_scope
+                                }
+                                onChange={(event) => {
+                                  setAIYearSettings((current) => ({
+                                    ...current,
+                                    [year.fiscal_year]: {
+                                      ...current[year.fiscal_year],
+                                      statement_scope: event.target.value,
+                                    },
+                                  }));
+                                  setAiSaveError("");
+                                }}
+                                className="w-full rounded-lg border bg-background px-3 py-2 capitalize"
+                              >
+                                <option value="unknown">Unknown</option>
+                                <option value="consolidated">
+                                  Consolidated
+                                </option>
+                                <option value="standalone">Standalone</option>
+                              </select>
+                            </label>
+                          </div>
                         </div>
 
                         <div className="divide-y">
@@ -1098,17 +1418,60 @@ export default function CompanyDocumentsPage() {
 
             {/* Review footer */}
 
-            <div className="flex flex-col-reverse justify-between gap-3 border-t p-4 sm:flex-row sm:items-center sm:p-5">
-              <p className="text-xs leading-5 text-muted-foreground">
-                Review only · No financial records have been created.
-              </p>
+            <div className="space-y-3 border-t p-4 sm:p-5">
+              {aiSaveError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+                >
+                  {aiSaveError}
+                </div>
+              )}
 
-              <button
-                onClick={() => setAiReview(null)}
-                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
-              >
-                Close Review
-              </button>
+              {aiSaveSuccess && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-300"
+                >
+                  {aiSaveSuccess}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs leading-5 text-muted-foreground">
+                  Review the source evidence and select the fiscal years you
+                  approve. Only selected years will be saved.
+                </p>
+
+                <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => setAiReview(null)}
+                    disabled={savingAIRecords}
+                    className="rounded-lg border px-5 py-2.5 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                  >
+                    Close Review
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAIRecords()}
+                    disabled={
+                      savingAIRecords ||
+                      selectedAIYears.length === 0 ||
+                      aiReview.extraction.financial_years.length === 0
+                    }
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#3a56b5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#2f4798] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {savingAIRecords ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                    ) : null}
+                    {savingAIRecords
+                      ? "Saving Records..."
+                      : "Save Approved Records"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -1141,46 +1141,6 @@ export default function FinancialRecordsPage() {
                   <option value="standalone">Standalone</option>
                 </select>
               </div>
-
-              <div>
-                <label
-                  htmlFor="amount-unit"
-                  className="mb-2 block text-sm font-medium"
-                >
-                  Amount Unit
-                </label>
-                <select
-                  id="amount-unit"
-                  value={amountUnit}
-                  onChange={(event) => setAmountUnit(event.target.value)}
-                  className={inputClass}
-                >
-                  <option value="rupees">Rupees</option>
-                  <option value="thousands">Thousands</option>
-                  <option value="lakhs">Lakhs</option>
-                  <option value="millions">Millions</option>
-                  <option value="crores">Crores</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="statement-scope"
-                  className="mb-2 block text-sm font-medium"
-                >
-                  Statement Scope
-                </label>
-                <select
-                  id="statement-scope"
-                  value={statementScope}
-                  onChange={(event) => setStatementScope(event.target.value)}
-                  className={inputClass}
-                >
-                  <option value="unknown">Unknown</option>
-                  <option value="consolidated">Consolidated</option>
-                  <option value="standalone">Standalone</option>
-                </select>
-              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
